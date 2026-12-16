@@ -138,3 +138,35 @@ input:focus, textarea:focus { outline: 2px solid #60a5fa; outline-offset: 1px; }
   .panel { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 72%; border-radius: 18px 18px 0 0; }
   .hint { top: 120px; width: calc(100% - 24px); text-align: center; }
 }
+
+/* Missions, ticket chips, before/after */
+.mission-toggle { background: rgba(249, 115, 22, 0.15); color: #fdba74; border: 1px solid rgba(249, 115, 22, 0.5); border-radius: 999px; padding: 3px 10px; font-size: 12px; font-weight: 700; }
+.mission-toggle.on { background: #f97316; color: #111827; }
+.mission { display: flex; flex-direction: column; gap: 4px; background: rgba(249, 115, 22, 0.12); border: 1px solid rgba(249, 115, 22, 0.45); border-radius: 10px; padding: 10px; font-size: 13.5px; }
+.chip.ticket { background: rgba(255, 255, 255, 0.1); color: var(--text); border: 1px solid var(--line); font-weight: 600; }
+.chip.ticket.filed { background: rgba(59, 130, 246, 0.2); border-color: rgba(59, 130, 246, 0.6); }
+.chip.ticket.closed { background: rgba(34, 197, 94, 0.18); border-color: rgba(34, 197, 94, 0.6); }
+.chip.funded { background: #3b82f6; color: white; }
+.strip-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); margin: 0 0 6px; }
+.fine { margin: 10px 0 0; }
+@media (max-width: 760px) {
+  .legend { display: flex; bottom: auto; top: 162px; left: 12px; padding: 6px 8px; }
+  .legend span { display: none; }
+}
+
+/* Admin */
+.admin { position: fixed; inset: 0; overflow: auto; padding: 24px; max-width: 1100px; margin: 0 auto; }
+.admin h1 { margin: 0 0 4px; }
+.admin .tabs { display: flex; gap: 8px; margin: 16px 0; flex-wrap: wrap; }
+.admin .tabs button.on { background: var(--accent); border-color: var(--accent); }
+.admin-card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; margin-bottom: 12px; display: grid; grid-template-columns: 140px 1fr; gap: 14px; }
+.admin-card .thumb { width: 140px; height: 105px; border-radius: 10px; object-fit: cover; background: rgba(255,255,255,0.05); display: grid; place-items: center; color: var(--muted); font-size: 12px; }
+.admin-card h2 { margin: 0; font-size: 16px; }
+.admin-card .meta { font-size: 13px; color: var(--muted); margin: 4px 0 10px; }
+.admin-card .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.admin-card .controls input[type="text"], .admin-card .controls input[type="number"] { width: 150px; }
+.admin-card select { background: rgba(255,255,255,0.06); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
+.admin-card label.inline { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.admin-login { max-width: 380px; margin: 15vh auto; display: flex; flex-direction: column; gap: 10px; }
+@media (max-width: 640px) { .admin-card { grid-template-columns: 1fr; } }
+.admin-card label.inline input { width: auto; }

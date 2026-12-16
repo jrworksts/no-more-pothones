@@ -13,6 +13,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const device = await deviceId();
   const store = getStore();
   if (!(await store.get(id, device.id))) return bad("Not found", 404);
-  const photoId = await store.addPhoto(id, buf, file.type, device.id);
+  const kind = form?.get("kind") === "after" ? "after" : "before";
+  const photoId = await store.addPhoto(id, buf, file.type, kind, device.id);
   return withDevice(json({ id: photoId }, { status: 201 }), device);
 }

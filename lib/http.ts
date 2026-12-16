@@ -1,7 +1,7 @@
 import "server-only";
 import { cookies, headers } from "next/headers";
 import { NextResponse } from "next/server";
-import { randomUUID } from "crypto";
+import { randomUUID, timingSafeEqual } from "crypto";
 
 const COOKIE = "nmp_device";
 
@@ -60,3 +60,11 @@ export const parseId = (s: string) => {
 
 export const clean = (v: FormDataEntryValue | null, max: number) =>
   typeof v === "string" ? v.replace(/[\u0000-\u001f]/g, " ").trim().slice(0, max) : "";
+
+/** True when the request carries the ADMIN_TOKEN bearer token. */
+export function isAdmin(req: Request) {
+  const token = process.env.ADMIN_TOKEN;
+  const got = (req.headers.get("authorization") || "").replace(/^Bearer /, "");
+  if (!token || token.length < 12 || got.length !== token.length) return false;
+  return timingSafeEqual(Buffer.from(got), Buffer.from(token));
+}

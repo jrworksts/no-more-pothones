@@ -38,9 +38,10 @@ export async function POST(req: Request) {
       street: clean(form.get("street"), 120),
       nickname: clean(form.get("nickname"), 60),
       description: clean(form.get("description"), 1000),
+      ticketNumber: clean(form.get("ticketNumber"), 40),
     },
     device.id,
   );
-  for (const b of buffers) await store.addPhoto(id, b.buf, b.mime, device.id);
+  for (const b of buffers) await store.addPhoto(id, b.buf, b.mime, "before", device.id);
   return withDevice(json({ id }, { status: 201 }), device);
 }

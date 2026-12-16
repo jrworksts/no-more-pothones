@@ -3,7 +3,10 @@ import { promises as fs } from "fs";
 import path from "path";
 import { Pool } from "pg";
 import {
+  AdminUpdate,
+  NEIGHBORHOODS,
   NewPothole,
+  PhotoKind,
   PotholeDetail,
   PotholeSummary,
   REPAIR_THRESHOLD,
@@ -11,19 +14,22 @@ import {
   STATUSES,
   Stats,
   Status,
+  TicketStatus,
   VERIFY_THRESHOLD,
   distanceMeters,
+  needsVerification,
+  neighborhoodOf,
 } from "./types";
 
 export interface Store {
   list(): Promise<PotholeSummary[]>;
   get(id: number, device: string): Promise<PotholeDetail | null>;
   create(p: NewPothole, device: string): Promise<number>;
-  addPhoto(potholeId: number, data: Buffer, mime: string, device: string): Promise<number>;
+  addPhoto(potholeId: number, data: Buffer, mime: string, kind: PhotoKind, device: string): Promise<number>;
   getPhoto(photoId: number): Promise<{ data: Buffer; mime: string } | null>;
   toggleVote(potholeId: number, device: string): Promise<boolean>;
   addReport(potholeId: number, kind: ReportKind, device: string): Promise<void>;
-  setStatus(potholeId: number, status: Status): Promise<void>;
+  adminUpdate(potholeId: number, u: AdminUpdate): Promise<void>;
   stats(): Promise<Stats>;
 }
 
@@ -40,19 +46,37 @@ export async function findNearby(store: Store, lat: number, lng: number, radius 
     .sort((a, b) => a.distance - b.distance);
 }
 
-function computeStats(list: PotholeSummary[], photos: number, votes: number, contributors: number): Stats {
+function median(xs: number[]) {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+
+function computeStats(
+  list: PotholeSummary[],
+  extra: { photos: number; votes: number; contributors: number; confirmationsByHood: Map<string, number> },
+): Stats {
   const byStatus = Object.fromEntries(STATUSES.map((s) => [s, 0])) as Record<Status, number>;
   list.forEach((p) => byStatus[p.status]++);
   const open = list.filter((p) => p.status !== "repaired");
   const streets = new Map<string, number>();
   open.forEach((p) => p.street && streets.set(p.street, (streets.get(p.street) || 0) + 1));
+  const repairDays = list
+    .filter((p) => p.repairedAt)
+    .map((p) => (new Date(p.repairedAt!).getTime() - new Date(p.createdAt).getTime()) / 86400000);
+  const med = median(repairDays);
+  const now = Date.now();
   return {
     discovered: list.length,
     repaired: byStatus.repaired,
     active: open.length,
-    votes,
-    photos,
-    contributors,
+    votes: extra.votes,
+    photos: extra.photos,
+    contributors: extra.contributors,
+    filed: list.filter((p) => p.ticketStatus !== "not_filed").length,
+    needsVerification: list.filter((p) => needsVerification(p, now)).length,
+    medianDaysToRepair: med === null ? null : Math.round(med * 10) / 10,
     byStatus,
     mostWanted: [...open].sort((a, b) => b.votes - a.votes || a.id - b.id).slice(0, 5),
     oldest: [...open].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(0, 5),
@@ -60,6 +84,14 @@ function computeStats(list: PotholeSummary[], photos: number, votes: number, con
       .map(([street, count]) => ({ street, count }))
       .sort((a, b) => b.count - a.count)
       .slice(0, 5),
+    neighborhoods: NEIGHBORHOODS.map((n) => ({
+      name: n.name,
+      reported: list.filter((p) => p.neighborhood === n.name).length,
+      repaired: list.filter((p) => p.neighborhood === n.name && p.status === "repaired").length,
+      confirmations: extra.confirmationsByHood.get(n.name) || 0,
+    }))
+      .filter((n) => n.reported > 0)
+      .sort((a, b) => b.repaired + b.confirmations - (a.repaired + a.confirmations) || b.reported - a.reported),
   };
 }
 
@@ -70,14 +102,29 @@ function nextStatus(current: Status, stillThere: number, fixed: number): Status 
   return current;
 }
 
+const cleanTicket = (s: string) => s.replace(/[^\w\- #]/g, "").trim().slice(0, 40);
+
 /* ------------------------------------------------------------------ */
 /* JSON file store (local development, zero setup)                     */
 /* ------------------------------------------------------------------ */
 
+interface JsonPothole extends NewPothole {
+  id: number;
+  status: Status;
+  neighborhood: string;
+  proSeverity: number | null;
+  funded: boolean;
+  ticketStatus: TicketStatus;
+  ticketFiledAt: string | null;
+  ticketClosedAt: string | null;
+  createdAt: string;
+  repairedAt: string | null;
+  device: string;
+}
 interface JsonDb {
   seq: { pothole: number; photo: number };
-  potholes: (NewPothole & { id: number; status: Status; createdAt: string; repairedAt: string | null; device: string })[];
-  photos: { id: number; potholeId: number; mime: string; createdAt: string; device: string }[];
+  potholes: JsonPothole[];
+  photos: { id: number; potholeId: number; mime: string; kind: PhotoKind; createdAt: string; device: string }[];
   votes: { potholeId: number; device: string }[];
   reports: { potholeId: number; kind: ReportKind; device: string; createdAt: string }[];
 }
@@ -95,6 +142,21 @@ class JsonStore implements Store {
     } catch {
       this.db = { seq: { pothole: 0, photo: 0 }, potholes: [], photos: [], votes: [], reports: [] };
     }
+    // Upgrade records written by older versions.
+    for (const p of this.db!.potholes) {
+      if ((p.status as string) === "funded") {
+        p.status = "verified";
+        p.funded = true;
+      }
+      p.neighborhood ||= neighborhoodOf(p.lat, p.lng);
+      p.proSeverity ??= null;
+      p.funded ??= false;
+      p.ticketNumber ??= "";
+      p.ticketStatus ??= p.ticketNumber ? "filed" : "not_filed";
+      p.ticketFiledAt ??= null;
+      p.ticketClosedAt ??= null;
+    }
+    for (const f of this.db!.photos) f.kind ??= "before";
     return this.db!;
   }
 
@@ -117,18 +179,25 @@ class JsonStore implements Store {
     return run;
   }
 
-  private summary(db: JsonDb, p: JsonDb["potholes"][number]): PotholeSummary {
+  private summary(db: JsonDb, p: JsonPothole): PotholeSummary {
+    const confirms = db.reports.filter((r) => r.potholeId === p.id && r.kind === "still_there").map((r) => r.createdAt);
     return {
       id: p.id,
       lat: p.lat,
       lng: p.lng,
       street: p.street,
+      neighborhood: p.neighborhood,
       nickname: p.nickname,
       severity: p.severity,
+      proSeverity: p.proSeverity,
       status: p.status,
+      funded: p.funded,
+      ticketStatus: p.ticketStatus,
+      ticketNumber: p.ticketNumber,
       votes: db.votes.filter((v) => v.potholeId === p.id).length,
       photoCount: db.photos.filter((f) => f.potholeId === p.id).length,
       createdAt: p.createdAt,
+      lastConfirmedAt: [p.createdAt, ...confirms].sort().pop()!,
       repairedAt: p.repairedAt,
     };
   }
@@ -151,9 +220,11 @@ class JsonStore implements Store {
       stillThereCount: count("still_there"),
       fixedCount: count("fixed"),
       damageReports: count("damage"),
+      ticketFiledAt: p.ticketFiledAt,
+      ticketClosedAt: p.ticketClosedAt,
       photos: db.photos
         .filter((f) => f.potholeId === id)
-        .map((f) => ({ id: f.id, createdAt: f.createdAt })),
+        .map((f) => ({ id: f.id, kind: f.kind, createdAt: f.createdAt })),
       mine: {
         voted: db.votes.some((v) => v.potholeId === id && v.device === device),
         stillThere: mine("still_there"),
@@ -166,18 +237,33 @@ class JsonStore implements Store {
     return this.write((db) => {
       const id = ++db.seq.pothole;
       const now = new Date().toISOString();
-      db.potholes.push({ ...p, id, status: "reported", createdAt: now, repairedAt: null, device });
+      const ticketNumber = cleanTicket(p.ticketNumber);
+      db.potholes.push({
+        ...p,
+        ticketNumber,
+        id,
+        status: "reported",
+        neighborhood: neighborhoodOf(p.lat, p.lng),
+        proSeverity: null,
+        funded: false,
+        ticketStatus: ticketNumber ? "filed" : "not_filed",
+        ticketFiledAt: ticketNumber ? now : null,
+        ticketClosedAt: null,
+        createdAt: now,
+        repairedAt: null,
+        device,
+      });
       db.reports.push({ potholeId: id, kind: "still_there", device, createdAt: now });
       return id;
     });
   }
 
-  addPhoto(potholeId: number, data: Buffer, mime: string, device: string) {
+  addPhoto(potholeId: number, data: Buffer, mime: string, kind: PhotoKind, device: string) {
     return this.write(async (db) => {
       const id = ++db.seq.photo;
       await fs.mkdir(path.join(this.dir, "uploads"), { recursive: true });
       await fs.writeFile(path.join(this.dir, "uploads", String(id)), data);
-      db.photos.push({ id, potholeId, mime, device, createdAt: new Date().toISOString() });
+      db.photos.push({ id, potholeId, mime, kind, device, createdAt: new Date().toISOString() });
       return id;
     });
   }
@@ -207,9 +293,10 @@ class JsonStore implements Store {
 
   addReport(potholeId: number, kind: ReportKind, device: string) {
     return this.write((db) => {
-      if (!db.reports.some((r) => r.potholeId === potholeId && r.kind === kind && r.device === device)) {
-        db.reports.push({ potholeId, kind, device, createdAt: new Date().toISOString() });
-      }
+      const existing = db.reports.find((r) => r.potholeId === potholeId && r.kind === kind && r.device === device);
+      // Re-confirming "still there" refreshes the date, so stale potholes can be re-verified.
+      if (existing) existing.createdAt = new Date().toISOString();
+      else db.reports.push({ potholeId, kind, device, createdAt: new Date().toISOString() });
       const p = db.potholes.find((x) => x.id === potholeId);
       if (!p) return;
       const rs = db.reports.filter((r) => r.potholeId === potholeId);
@@ -225,12 +312,28 @@ class JsonStore implements Store {
     });
   }
 
-  setStatus(potholeId: number, status: Status) {
+  adminUpdate(potholeId: number, u: AdminUpdate) {
     return this.write((db) => {
       const p = db.potholes.find((x) => x.id === potholeId);
       if (!p) return;
-      p.status = status;
-      p.repairedAt = status === "repaired" ? new Date().toISOString() : null;
+      const now = new Date().toISOString();
+      if (u.status && u.status !== p.status) {
+        p.status = u.status;
+        p.repairedAt = u.status === "repaired" ? now : null;
+      }
+      if (u.funded !== undefined) p.funded = u.funded;
+      if (u.proSeverity !== undefined) p.proSeverity = u.proSeverity;
+      if (u.ticketNumber !== undefined) p.ticketNumber = cleanTicket(u.ticketNumber);
+      if (u.ticketStatus && u.ticketStatus !== p.ticketStatus) {
+        p.ticketStatus = u.ticketStatus;
+        if (u.ticketStatus === "not_filed") {
+          p.ticketFiledAt = null;
+          p.ticketClosedAt = null;
+        } else {
+          p.ticketFiledAt ||= now;
+          p.ticketClosedAt = u.ticketStatus === "closed" ? now : null;
+        }
+      }
     });
   }
 
@@ -242,7 +345,20 @@ class JsonStore implements Store {
       ...db.reports.map((r) => r.device),
       ...db.photos.map((f) => f.device),
     ]);
-    return computeStats(await this.list(), db.photos.length, db.votes.length, devices.size);
+    const hood = new Map(db.potholes.map((p) => [p.id, p.neighborhood]));
+    const confirmationsByHood = new Map<string, number>();
+    db.reports
+      .filter((r) => r.kind !== "damage")
+      .forEach((r) => {
+        const h = hood.get(r.potholeId);
+        if (h) confirmationsByHood.set(h, (confirmationsByHood.get(h) || 0) + 1);
+      });
+    return computeStats(await this.list(), {
+      photos: db.photos.length,
+      votes: db.votes.length,
+      contributors: devices.size,
+      confirmationsByHood,
+    });
   }
 }
 
@@ -264,6 +380,14 @@ create table if not exists potholes (
   created_at timestamptz not null default now(),
   repaired_at timestamptz
 );
+alter table potholes add column if not exists neighborhood text not null default '';
+alter table potholes add column if not exists pro_severity int;
+alter table potholes add column if not exists funded boolean not null default false;
+alter table potholes add column if not exists ticket_status text not null default 'not_filed';
+alter table potholes add column if not exists ticket_number text not null default '';
+alter table potholes add column if not exists ticket_filed_at timestamptz;
+alter table potholes add column if not exists ticket_closed_at timestamptz;
+update potholes set status = 'verified', funded = true where status = 'funded';
 create table if not exists photos (
   id serial primary key,
   pothole_id int not null references potholes(id) on delete cascade,
@@ -272,6 +396,7 @@ create table if not exists photos (
   device text not null,
   created_at timestamptz not null default now()
 );
+alter table photos add column if not exists kind text not null default 'before';
 create index if not exists photos_pothole on photos(pothole_id);
 create table if not exists votes (
   pothole_id int not null references potholes(id) on delete cascade,
@@ -289,24 +414,32 @@ create table if not exists reports (
 `;
 
 const SUMMARY_SQL = `
-select p.id, p.lat, p.lng, p.street, p.nickname, p.severity, p.status, p.created_at, p.repaired_at,
+select p.*,
   (select count(*) from votes v where v.pothole_id = p.id)::int as votes,
-  (select count(*) from photos f where f.pothole_id = p.id)::int as photo_count
+  (select count(*) from photos f where f.pothole_id = p.id)::int as photo_count,
+  greatest(p.created_at, (select max(r.created_at) from reports r where r.pothole_id = p.id and r.kind = 'still_there')) as last_confirmed_at
 from potholes p`;
 
 type Row = Record<string, any>;
+const iso = (d: unknown) => (d ? new Date(d as string).toISOString() : null);
 const toSummary = (r: Row): PotholeSummary => ({
   id: r.id,
   lat: r.lat,
   lng: r.lng,
   street: r.street,
+  neighborhood: r.neighborhood,
   nickname: r.nickname,
   severity: r.severity,
+  proSeverity: r.pro_severity,
   status: r.status,
+  funded: r.funded,
+  ticketStatus: r.ticket_status,
+  ticketNumber: r.ticket_number,
   votes: r.votes,
   photoCount: r.photo_count,
-  createdAt: new Date(r.created_at).toISOString(),
-  repairedAt: r.repaired_at ? new Date(r.repaired_at).toISOString() : null,
+  createdAt: iso(r.created_at)!,
+  lastConfirmedAt: iso(r.last_confirmed_at)!,
+  repairedAt: iso(r.repaired_at),
 });
 
 class PgStore implements Store {
@@ -315,8 +448,22 @@ class PgStore implements Store {
 
   constructor(url: string) {
     const local = /localhost|127\.0\.0\.1/.test(url);
-    this.pool = new Pool({ connectionString: url, ssl: local ? undefined : { rejectUnauthorized: false }, max: 5 });
-    this.ready = this.pool.query(SCHEMA);
+    // Render's internal URLs (host "dpg-..." with no domain) don't use SSL; external ones do.
+    const internal = /@dpg-[a-z0-9-]+(:\d+)?\//.test(url);
+    this.pool = new Pool({
+      connectionString: url,
+      ssl: local || internal ? undefined : { rejectUnauthorized: false },
+      max: 5,
+    });
+    this.ready = this.migrate();
+  }
+
+  private async migrate() {
+    await this.pool.query(SCHEMA);
+    const { rows } = await this.pool.query("select id, lat, lng from potholes where neighborhood = ''");
+    for (const r of rows) {
+      await this.pool.query("update potholes set neighborhood = $2 where id = $1", [r.id, neighborhoodOf(r.lat, r.lng)]);
+    }
   }
 
   private async q(sql: string, params: unknown[] = []) {
@@ -332,33 +479,47 @@ class PgStore implements Store {
     const [row] = await this.q(SUMMARY_SQL + " where p.id = $1", [id]);
     if (!row) return null;
     const [extra] = await this.q(
-      `select p.description,
-        (select count(*) from reports r where r.pothole_id = p.id and r.kind = 'still_there')::int as still_there,
-        (select count(*) from reports r where r.pothole_id = p.id and r.kind = 'fixed')::int as fixed,
-        (select count(*) from reports r where r.pothole_id = p.id and r.kind = 'damage')::int as damage,
-        exists(select 1 from votes v where v.pothole_id = p.id and v.device = $2) as my_vote,
-        exists(select 1 from reports r where r.pothole_id = p.id and r.device = $2 and r.kind = 'still_there') as my_still,
-        exists(select 1 from reports r where r.pothole_id = p.id and r.device = $2 and r.kind = 'fixed') as my_fixed
-       from potholes p where p.id = $1`,
+      `select
+        (select count(*) from reports r where r.pothole_id = $1 and r.kind = 'still_there')::int as still_there,
+        (select count(*) from reports r where r.pothole_id = $1 and r.kind = 'fixed')::int as fixed,
+        (select count(*) from reports r where r.pothole_id = $1 and r.kind = 'damage')::int as damage,
+        exists(select 1 from votes v where v.pothole_id = $1 and v.device = $2) as my_vote,
+        exists(select 1 from reports r where r.pothole_id = $1 and r.device = $2 and r.kind = 'still_there') as my_still,
+        exists(select 1 from reports r where r.pothole_id = $1 and r.device = $2 and r.kind = 'fixed') as my_fixed`,
       [id, device],
     );
-    const photos = await this.q("select id, created_at from photos where pothole_id = $1 order by id", [id]);
+    const photos = await this.q("select id, kind, created_at from photos where pothole_id = $1 order by id", [id]);
     return {
       ...toSummary(row),
-      description: extra.description,
+      description: row.description,
       stillThereCount: extra.still_there,
       fixedCount: extra.fixed,
       damageReports: extra.damage,
-      photos: photos.map((f) => ({ id: f.id, createdAt: new Date(f.created_at).toISOString() })),
+      ticketFiledAt: iso(row.ticket_filed_at),
+      ticketClosedAt: iso(row.ticket_closed_at),
+      photos: photos.map((f) => ({ id: f.id, kind: f.kind, createdAt: iso(f.created_at)! })),
       mine: { voted: extra.my_vote, stillThere: extra.my_still, fixed: extra.my_fixed },
     };
   }
 
   async create(p: NewPothole, device: string) {
+    const ticket = cleanTicket(p.ticketNumber);
     const [row] = await this.q(
-      `insert into potholes (lat, lng, street, nickname, description, severity, device)
-       values ($1,$2,$3,$4,$5,$6,$7) returning id`,
-      [p.lat, p.lng, p.street, p.nickname, p.description, p.severity, device],
+      `insert into potholes (lat, lng, street, nickname, description, severity, device, neighborhood,
+         ticket_number, ticket_status, ticket_filed_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9::text,$10, case when $9::text <> '' then now() end) returning id`,
+      [
+        p.lat,
+        p.lng,
+        p.street,
+        p.nickname,
+        p.description,
+        p.severity,
+        device,
+        neighborhoodOf(p.lat, p.lng),
+        ticket,
+        ticket ? "filed" : "not_filed",
+      ],
     );
     await this.q("insert into reports (pothole_id, kind, device) values ($1, 'still_there', $2) on conflict do nothing", [
       row.id,
@@ -367,10 +528,10 @@ class PgStore implements Store {
     return row.id as number;
   }
 
-  async addPhoto(potholeId: number, data: Buffer, mime: string, device: string) {
+  async addPhoto(potholeId: number, data: Buffer, mime: string, kind: PhotoKind, device: string) {
     const [row] = await this.q(
-      "insert into photos (pothole_id, mime, data, device) values ($1,$2,$3,$4) returning id",
-      [potholeId, mime, data, device],
+      "insert into photos (pothole_id, mime, data, kind, device) values ($1,$2,$3,$4,$5) returning id",
+      [potholeId, mime, data, kind, device],
     );
     return row.id as number;
   }
@@ -388,11 +549,11 @@ class PgStore implements Store {
   }
 
   async addReport(potholeId: number, kind: ReportKind, device: string) {
-    await this.q("insert into reports (pothole_id, kind, device) values ($1,$2,$3) on conflict do nothing", [
-      potholeId,
-      kind,
-      device,
-    ]);
+    await this.q(
+      `insert into reports (pothole_id, kind, device) values ($1,$2,$3)
+       on conflict (pothole_id, kind, device) do update set created_at = now()`,
+      [potholeId, kind, device],
+    );
     const [r] = await this.q(
       `select p.status,
         (select count(*) from reports r where r.pothole_id = p.id and r.kind = 'still_there')::int as still_there,
@@ -402,14 +563,34 @@ class PgStore implements Store {
     );
     if (!r) return;
     const next = nextStatus(r.status, r.still_there, r.fixed);
-    if (next !== r.status) await this.setStatus(potholeId, next);
+    if (next !== r.status) await this.adminUpdate(potholeId, { status: next });
   }
 
-  async setStatus(potholeId: number, status: Status) {
-    await this.q(
-      "update potholes set status = $2, repaired_at = case when $2 = 'repaired' then now() else null end where id = $1",
-      [potholeId, status],
-    );
+  async adminUpdate(potholeId: number, u: AdminUpdate) {
+    if (u.status) {
+      await this.q(
+        `update potholes set
+           repaired_at = case when $2::text = 'repaired' then (case when status = 'repaired' then repaired_at else now() end) end,
+           status = $2::text
+         where id = $1`,
+        [potholeId, u.status],
+      );
+    }
+    if (u.funded !== undefined) await this.q("update potholes set funded = $2 where id = $1", [potholeId, u.funded]);
+    if (u.proSeverity !== undefined)
+      await this.q("update potholes set pro_severity = $2 where id = $1", [potholeId, u.proSeverity]);
+    if (u.ticketNumber !== undefined)
+      await this.q("update potholes set ticket_number = $2 where id = $1", [potholeId, cleanTicket(u.ticketNumber)]);
+    if (u.ticketStatus) {
+      await this.q(
+        `update potholes set
+           ticket_filed_at = case when $2::text = 'not_filed' then null else coalesce(ticket_filed_at, now()) end,
+           ticket_closed_at = case when $2::text = 'closed' then coalesce(ticket_closed_at, now()) end,
+           ticket_status = $2::text
+         where id = $1`,
+        [potholeId, u.ticketStatus],
+      );
+    }
   }
 
   async stats() {
@@ -419,7 +600,16 @@ class PgStore implements Store {
       (select count(distinct device) from (
         select device from potholes union select device from votes
         union select device from reports union select device from photos) d)::int as contributors`);
-    return computeStats(await this.list(), c.photos, c.votes, c.contributors);
+    const hoods = await this.q(
+      `select p.neighborhood, count(*)::int as n from reports r join potholes p on p.id = r.pothole_id
+       where r.kind <> 'damage' group by p.neighborhood`,
+    );
+    return computeStats(await this.list(), {
+      photos: c.photos,
+      votes: c.votes,
+      contributors: c.contributors,
+      confirmationsByHood: new Map(hoods.map((h) => [h.neighborhood as string, h.n as number])),
+    });
   }
 }
 
