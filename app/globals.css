@@ -19,7 +19,7 @@ a { color: #93c5fd; }
 .small { font-size: 12.5px; line-height: 1.45; }
 
 .app { position: fixed; inset: 0; }
-.map { position: absolute; inset: 0; }
+.app .map { position: absolute; inset: 0; } /* beats .maplibregl-map { position: relative } */
 .map.loading { display: grid; place-items: center; color: var(--muted); }
 .maplibregl-ctrl-bottom-right { bottom: 34px; }
 
