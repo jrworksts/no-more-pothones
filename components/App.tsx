@@ -127,6 +127,27 @@ export default function App() {
     if (deep || seen) setIntro(false);
   }, []);
 
+  /* Potholes this device voted for, so the "Your street" list can show it (the server is the truth). */
+  const [votedIds, setVotedIds] = useState<number[]>([]);
+  useEffect(() => {
+    try {
+      setVotedIds(JSON.parse(localStorage.getItem("nmp_votes") || "[]"));
+    } catch {}
+  }, []);
+  const setVoted = (id: number, on: boolean) =>
+    setVotedIds((prev) => {
+      if (prev.includes(id) === on) return prev;
+      const next = on ? [...prev, id] : prev.filter((x) => x !== id);
+      try {
+        localStorage.setItem("nmp_votes", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  useEffect(() => {
+    if (detail) setVoted(detail.id, detail.mine.voted);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detail]);
+
   /* Email alerts (no account: an email follows potholes and keeps a copy of progress). */
   const [mailOn, setMailOn] = useState(false);
   const [mailed, setMailed] = useState<number[]>([]);
@@ -256,6 +277,34 @@ export default function App() {
       say("Following. You'll see every update under My Corpus.");
     }
   };
+  /** One-tap vote from the "Your street" list. Voting also follows the pothole. */
+  const quickVote = async (p: PotholeSummary) => {
+    if (votedIds.includes(p.id)) return;
+    setVoted(p.id, true);
+    try {
+      const r = await api<{ voted: boolean }>(`/api/potholes/${p.id}/vote`, { method: "POST" });
+      if (!r.voted) {
+        // The vote endpoint toggles; this device had already voted, so put the vote back.
+        await api(`/api/potholes/${p.id}/vote`, { method: "POST" });
+        say("You already voted for this one.");
+        return;
+      }
+    } catch (e) {
+      setVoted(p.id, false);
+      say((e as Error).message);
+      return;
+    }
+    track("vote");
+    if (!player.follows[p.id]) updatePlayer((pl) => follow(pl, p));
+    if (!player.starter.includes("vote")) {
+      await celebrate("vote", "Vote counted", p.id, "vote");
+      return;
+    }
+    updatePlayer((pl) => award(pl, "vote"));
+    const next = await refresh().catch(() => null);
+    const r = priorityRanks(next?.list ?? potholes.map((x) => (x.id === p.id ? { ...x, votes: x.votes + 1 } : x))).get(p.id);
+    say(r ? `Vote counted. It's #${r} on the fix-first list. You're following it.` : "Vote counted. You're following it.");
+  };
   const autoFollow = (id: number) => {
     const p = potholes.find((x) => x.id === id);
     if (p && !player.follows[id]) updatePlayer((pl) => follow(pl, p));
@@ -364,7 +413,9 @@ export default function App() {
     lines.push({
       icon: "check",
       color: "#76F2B2",
-      text: `${fixed} pothole${fixed === 1 ? "" : "s"} confirmed fixed since launch. Next stop: a pothole-free Corpus.`,
+      text: fixed
+        ? `${fixed} pothole${fixed === 1 ? "" : "s"} confirmed fixed since launch. Next stop: a pothole-free Corpus.`
+        : "We just launched. Every fix your neighbors confirm gets counted here, on the way to a pothole-free Corpus.",
     });
     setPayoff({
       xp: action ? XP[action] : 0,
@@ -557,6 +608,8 @@ export default function App() {
           following={following}
           isFollowing={isFollowing}
           onFollow={toggleFollow}
+          voted={(id) => votedIds.includes(id)}
+          onVote={quickVote}
           onSeen={() => updatePlayer((pl) => markSeen(pl, potholes))}
           onReport={startReport}
           onFind={() => setSearchOpen(true)}
@@ -976,7 +1029,9 @@ function walkthrough(stats: Stats | null) {
       title: "Make Corpus Christi pothole-free.",
       body:
         open !== null
-          ? `We put every pothole we know about on one map and follow each one until it's fixed. Right now: ${open} open, ${stats!.repaired} fixed since launch.`
+          ? stats!.repaired > 0
+            ? `We put every pothole we know about on one map and follow each one until it's fixed. Right now: ${open} open, ${stats!.repaired} fixed since launch.`
+            : `We put every pothole we know about on one map and follow each one until it's fixed. We just launched with ${open} on the map, so you're one of the first to help.`
           : "We put every pothole we know about on one map and follow each one until it's fixed.",
       icon: "flame",
     },
@@ -1177,6 +1232,8 @@ function Drawer({
   following,
   isFollowing,
   onFollow,
+  voted,
+  onVote,
   onSeen,
   onReport,
   onFind,
@@ -1188,6 +1245,8 @@ function Drawer({
   following: number;
   isFollowing: (id: number) => boolean;
   onFollow: (p: PotholeSummary) => void;
+  voted: (id: number) => boolean;
+  onVote: (p: PotholeSummary) => void;
   onSeen: () => void;
   onReport: () => void;
   onFind: () => void;
@@ -1221,7 +1280,16 @@ function Drawer({
       {tab === "crews" && <CrewsBoard crews={crews} hood={hood} onJoin={onJoin} />}
       {tab === "impact" && stats && <Impact stats={stats} player={player} potholes={potholes} onOpen={onOpen} />}
       {tab === "near" && spot && (
-        <Near spot={spot} potholes={potholes} isFollowing={isFollowing} onFollow={onFollow} onOpen={onOpen} onReport={onReport} />
+        <Near
+          spot={spot}
+          potholes={potholes}
+          isFollowing={isFollowing}
+          onFollow={onFollow}
+          onOpen={onOpen}
+          onReport={onReport}
+          voted={voted}
+          onVote={onVote}
+        />
       )}
       {tab === "mine" && (
         <Mine
@@ -1238,6 +1306,18 @@ function Drawer({
   );
 }
 
+/** "1,050 ft northwest" / "0.4 mi east": what a local would say, measured from their search. */
+function awayFrom(from: { lat: number; lng: number }, p: { lat: number; lng: number }, meters: number) {
+  const ft = meters * 3.28084;
+  const dist = ft < 30 ? "right here" : ft < 1000 ? `${Math.round(ft / 50) * 50} ft` : `${(ft / 5280).toFixed(1)} mi`;
+  if (ft < 30) return dist;
+  const y = p.lat - from.lat;
+  const x = (p.lng - from.lng) * Math.cos((from.lat * Math.PI) / 180);
+  const dirs = ["east", "northeast", "north", "northwest", "west", "southwest", "south", "southeast"];
+  const i = Math.round(((Math.atan2(y, x) * 180) / Math.PI + 360) / 45) % 8;
+  return `${dist} ${dirs[i]}`;
+}
+
 function Near({
   spot,
   potholes,
@@ -1245,11 +1325,15 @@ function Near({
   onFollow,
   onOpen,
   onReport,
+  voted,
+  onVote,
 }: {
   spot: Spot;
   potholes: PotholeSummary[];
   isFollowing: (id: number) => boolean;
   onFollow: (p: PotholeSummary) => void;
+  voted: (id: number) => boolean;
+  onVote: (p: PotholeSummary) => void;
   onOpen: (p: PotholeSummary) => void;
   onReport: () => void;
 }) {
@@ -1284,7 +1368,7 @@ function Near({
                 , <b className="green">{list.length - open}</b> fixed
               </>
             ) : null}
-            . Follow the ones you hit and we&apos;ll show you every update.
+            . Vote for the one you hate most. You&apos;ll follow it and see every update.
           </>
         )}
       </p>
@@ -1300,13 +1384,24 @@ function Near({
                 <span className="grow">
                   <strong>{p.street || potholeName(p)}</strong>
                   <small>
-                    {BEACON[k].label} · {Math.round(d)} m away
+                    {BEACON[k].label} · {awayFrom(spot, p, d)}
                   </small>
                 </span>
               </button>
-              <button className={`follow-btn ${isFollowing(p.id) ? "on" : ""}`} onClick={() => onFollow(p)}>
-                {isFollowing(p.id) ? "Following" : "Follow"}
-              </button>
+              {p.status === "repaired" ? (
+                <button className={`follow-btn ${isFollowing(p.id) ? "on" : ""}`} onClick={() => onFollow(p)}>
+                  {isFollowing(p.id) ? "Following" : "Follow"}
+                </button>
+              ) : (
+                <button
+                  className={`follow-btn vote ${voted(p.id) ? "on" : ""}`}
+                  disabled={voted(p.id)}
+                  onClick={() => onVote(p)}
+                  aria-label={`Vote to fix ${p.street || "this pothole"} first`}
+                >
+                  <Icon name="thumb" size={14} /> {voted(p.id) ? "Voted" : "Vote"}
+                </button>
+              )}
             </li>
           );
         })}
@@ -1788,7 +1883,7 @@ function EmailMe({ mail }: { mail: { on: boolean; saved: string; send: (email: s
   if (!open)
     return (
       <button className="mail-btn" disabled={busy} onClick={() => (mail.saved ? go() : setOpen(true))}>
-        <Icon name="alert" size={15} /> {busy ? "Signing you up…" : "Email me when this changes"}
+        <Icon name="alert" size={15} /> {busy ? "Signing you up…" : "Also email me when it changes"}
       </button>
     );
   return (
@@ -1934,7 +2029,7 @@ function MissionSheet({
           <Icon name="share" size={15} /> Share
         </button>
       </div>
-      {mail && !repaired && <EmailMe key={d.id} mail={mail} />}
+      {mail && !repaired && following && <EmailMe key={d.id} mail={mail} />}
       <p className="sub">
         {city
           ? `City work order${d.ticketNumber ? ` ${d.ticketNumber}` : ""} · ${neverChecked ? "awaiting first verification" : `${d.stillThereCount} neighbor check${d.stillThereCount === 1 ? "" : "s"}`}`
