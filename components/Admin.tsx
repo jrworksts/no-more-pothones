@@ -1,5 +1,6 @@
 "use client";
 
+import { byPriority } from "@/lib/priority";
 import { useCallback, useEffect, useState } from "react";
 import {
   CITY_311_URL,
@@ -71,8 +72,8 @@ export default function Admin() {
 
   const open = list.filter((p) => p.status !== "repaired");
   const rows = {
-    to_file: open.filter((p) => p.ticketStatus === "not_filed").sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
-    waiting: open.filter((p) => p.ticketStatus === "filed").sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    to_file: byPriority(open.filter((p) => p.ticketStatus === "not_filed")),
+    waiting: byPriority(open.filter((p) => p.ticketStatus === "filed")),
     fixed_unconfirmed: open.filter((p) => p.ticketStatus === "closed"),
     all: [...list].sort((a, b) => b.id - a.id),
   }[tab];

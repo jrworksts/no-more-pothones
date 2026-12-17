@@ -15,6 +15,7 @@ import {
   needsVerification,
 } from "@/lib/types";
 import { api, daysSince, Place, shrinkPhoto, streetAt } from "@/lib/client";
+import { byPriority, inLine, priorityRanks } from "@/lib/priority";
 import { Suggestion, suggestPlaces } from "@/lib/places";
 import type { FollowUpdate } from "@/lib/game";
 import {
@@ -166,6 +167,7 @@ export default function App() {
     [tab, potholes],
   );
   const crewList = useMemo(() => crews(potholes), [potholes]);
+  const ranks = useMemo(() => priorityRanks(potholes), [potholes]);
   const myCrew = crewList.find((c) => c.name === player.neighborhood) || null;
   const checksLeft = potholes.filter((p) => needsVerification(p)).length;
   const updates = useMemo(() => followUpdates(player, potholes), [player, potholes]);
@@ -405,6 +407,8 @@ export default function App() {
         <MissionSheet
           detail={detail}
           hood={hood}
+          rank={detail ? ranks.get(detail.id) ?? null : null}
+          inLineCount={ranks.size}
           following={detail ? isFollowing(detail.id) : false}
           onFollow={() => detail && toggleFollow(detail)}
           onClose={() => setSelectedId(null)}
@@ -419,6 +423,10 @@ export default function App() {
             }
             if (action === "fixed") earn("verify", "Repair reported", `Once ${REPAIR_THRESHOLD} neighbors agree, it turns green.`);
             if (action === "photo") earn("photo", "Evidence added", "Photos make every report count.");
+            if (action === "vote") {
+              const r = priorityRanks(potholes.map((p) => (p.id === d.id ? { ...p, votes: d.votes } : p))).get(d.id);
+              say(r ? `Vote counted. It's now #${r} on the fix-first list.` : "Vote counted.");
+            }
             if (action === "repaired") earn("repair", "Pothole eliminated", "Corpus Christi just got a little smoother.");
             await refresh();
           }}
@@ -903,7 +911,7 @@ function Drawer({
       </div>
       {tab === "missions" && <MissionsList potholes={potholes} hood={hood} onOpen={onOpen} />}
       {tab === "crews" && <CrewsBoard crews={crews} hood={hood} onJoin={onJoin} />}
-      {tab === "impact" && stats && <Impact stats={stats} player={player} onOpen={onOpen} />}
+      {tab === "impact" && stats && <Impact stats={stats} player={player} potholes={potholes} onOpen={onOpen} />}
       {tab === "near" && spot && (
         <Near spot={spot} potholes={potholes} isFollowing={isFollowing} onFollow={onFollow} onOpen={onOpen} onReport={onReport} />
       )}
@@ -1091,8 +1099,8 @@ function MissionsList({
 }) {
   const [all, setAll] = useState(!hood);
   const list = potholes
-    .filter((p) => needsVerification(p) && (all || !hood || p.neighborhood === hood))
-    .sort((a, b) => b.votes - a.votes || a.id - b.id);
+    .filter((p) => needsVerification(p) && (all || !hood || p.neighborhood === hood));
+  const sorted = byPriority(list);
   return (
     <>
       <p className="muted small">
@@ -1110,7 +1118,7 @@ function MissionsList({
         </div>
       )}
       <ol className="mission-list">
-        {list.slice(0, 80).map((p) => (
+        {sorted.slice(0, 80).map((p) => (
           <li key={p.id}>
             <button onClick={() => onOpen(p)}>
               <span className="beacon-dot" style={{ color: BEACON.check.hex }}>
@@ -1166,7 +1174,18 @@ function CrewsBoard({ crews, hood, onJoin }: { crews: Crew[]; hood: string | nul
   );
 }
 
-function Impact({ stats, player, onOpen }: { stats: Stats; player: Player; onOpen: (p: PotholeSummary) => void }) {
+function Impact({
+  stats,
+  player,
+  potholes,
+  onOpen,
+}: {
+  stats: Stats;
+  player: Player;
+  potholes: PotholeSummary[];
+  onOpen: (p: PotholeSummary) => void;
+}) {
+  const fixFirst = useMemo(() => byPriority(potholes.filter(inLine)).slice(0, 10), [potholes]);
   const pct = stats.discovered ? (stats.repaired / stats.discovered) * 100 : 0;
   const cityAwaiting = stats.needsVerification;
   return (
@@ -1186,9 +1205,17 @@ function Impact({ stats, player, onOpen }: { stats: Stats; player: Player; onOpe
       <p className="muted small">
         Your progress: <b>{player.xp} XP</b> from {player.actions} contribution{player.actions === 1 ? "" : "s"}.
       </p>
-      {stats.mostWanted.length > 0 && (
-        <BoardList title="Most wanted" items={stats.mostWanted} onPick={onOpen} right={(p) => `${p.votes} votes`} />
+      {fixFirst.length > 0 && (
+        <BoardList
+          title="Fix-first list"
+          items={fixFirst}
+          onPick={onOpen}
+          right={(p) => `${p.votes} vote${p.votes === 1 ? "" : "s"}`}
+        />
       )}
+      <p className="muted small">
+        The more neighbors vote for a pothole, the higher it climbs. Severity, photos and how long it has waited break ties.
+      </p>
       {stats.worstStreets.length > 0 && (
         <div className="board-list">
           <h3>Worst streets</h3>
@@ -1405,11 +1432,13 @@ function ReportForm({
 
 /* ---------------------------------------------------------------- */
 
-type SheetAction = "verify" | "fixed" | "photo" | "repaired" | "other";
+type SheetAction = "verify" | "fixed" | "photo" | "repaired" | "vote" | "other";
 
 function MissionSheet({
   detail,
   hood,
+  rank,
+  inLineCount,
   following,
   onFollow,
   onClose,
@@ -1419,6 +1448,8 @@ function MissionSheet({
 }: {
   detail: PotholeDetail | null;
   hood: string | null;
+  rank: number | null;
+  inLineCount: number;
   following: boolean;
   onFollow: () => void;
   onClose: () => void;
@@ -1462,7 +1493,7 @@ function MissionSheet({
     act(async () => {
       await api(`/api/potholes/${d.id}/vote`, { method: "POST" });
       return reload();
-    }, "other");
+    }, d.mine.voted ? "other" : "vote");
   const report = (kind: "still_there" | "fixed" | "damage") =>
     act(
       () =>
@@ -1537,6 +1568,28 @@ function MissionSheet({
           ? `City work order${d.ticketNumber ? ` ${d.ticketNumber}` : ""} · ${neverChecked ? "awaiting first verification" : `${d.stillThereCount} neighbor check${d.stillThereCount === 1 ? "" : "s"}`}`
           : `Reported ${daysSince(d.createdAt) === 0 ? "today" : `${daysSince(d.createdAt)} days ago`} · ${TICKET_LABEL[d.ticketStatus]}`}
       </p>
+
+      {!repaired && (
+        <div className="priority-bar">
+          <div className="priority-rank">
+            <span className="kicker">{rank ? "Fix-first list" : "Repair status"}</span>
+            <b className="display">{rank ? `#${rank}` : d.status === "scheduled" ? "Scheduled" : "–"}</b>
+            {rank ? <span className="muted small">of {inLineCount} in Corpus</span> : null}
+          </div>
+          <div className="priority-votes">
+            {d.votes ? (
+              <span>
+                <b>{d.votes}</b> neighbor{d.votes === 1 ? "" : "s"} want{d.votes === 1 ? "s" : ""} it fixed
+              </span>
+            ) : (
+              <span>No votes yet. Every vote moves it up.</span>
+            )}
+            <button className={`vote-btn ${d.mine.voted ? "on" : ""}`} disabled={busy} onClick={vote}>
+              <Icon name="thumb" size={16} /> {d.mine.voted ? "You voted" : "Vote to fix first"}
+            </button>
+          </div>
+        </div>
+      )}
 
       {before.length > 0 ? (
         <PhotoStrip title={after.length ? "Before" : undefined} photos={before} onOpen={setLightbox} label="Original report" />
@@ -1615,11 +1668,6 @@ function MissionSheet({
           </dl>
           {d.description && <p className="desc">{d.description}</p>}
           <div className="row">
-            {!repaired && (
-              <button className={`chip-btn ${d.mine.voted ? "on" : ""}`} disabled={busy} onClick={vote}>
-                <Icon name="thumb" size={15} /> {d.mine.voted ? "Voted" : "Vote to fix"}
-              </button>
-            )}
             {!repaired && (
               <button className="chip-btn" disabled={busy} onClick={() => pickPhoto("before")}>
                 <Icon name="camera" size={15} /> Add photo

@@ -1,3 +1,4 @@
+import { byPriority, inLine } from "./priority";
 import "server-only";
 import { promises as fs } from "fs";
 import path from "path";
@@ -79,7 +80,7 @@ function computeStats(
     needsVerification: list.filter((p) => needsVerification(p, now)).length,
     medianDaysToRepair: med === null ? null : Math.round(med * 10) / 10,
     byStatus,
-    mostWanted: [...open].sort((a, b) => b.votes - a.votes || a.id - b.id).slice(0, 5),
+    mostWanted: byPriority(open.filter(inLine), now).slice(0, 5),
     oldest: [...open].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(0, 5),
     worstStreets: [...streets.entries()]
       .map(([street, count]) => ({ street, count }))

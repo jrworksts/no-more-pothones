@@ -420,3 +420,14 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--purple); ou
   .hint { top: 122px; }
 }
 @media (min-width: 901px) { .mission-card { bottom: 80px; } .report-btn { bottom: 80px; } }
+
+/* ---------- Fix-first priority ---------- */
+.priority-bar { display: flex; gap: 12px; align-items: stretch; margin: 10px 0 4px; padding: 10px 12px; border: 1px solid rgba(206, 138, 255, 0.35); background: linear-gradient(120deg, rgba(206, 138, 255, 0.12), rgba(255, 120, 0, 0.08)); border-radius: 10px; }
+.priority-rank { display: flex; flex-direction: column; justify-content: center; min-width: 86px; padding-right: 12px; border-right: 1px solid var(--line); }
+.priority-rank .kicker { font-size: 10.5px; color: var(--purple); }
+.priority-rank b.display { font-size: 30px; line-height: 1.05; color: var(--ivory); }
+.priority-votes { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 8px; font-size: 13.5px; }
+.priority-votes b { color: var(--orange); font-size: 16px; }
+.vote-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 0; border-radius: 7px; padding: 9px 12px; font-weight: 800; font-size: 14px; background: var(--purple); color: var(--navy); cursor: pointer; }
+.vote-btn.on { background: transparent; color: var(--purple); border: 1.5px solid var(--purple); }
+.vote-btn:disabled { opacity: 0.6; }
