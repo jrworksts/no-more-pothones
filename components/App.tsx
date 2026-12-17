@@ -14,7 +14,7 @@ import {
   VERIFY_THRESHOLD,
   needsVerification,
 } from "@/lib/types";
-import { api, daysSince, Place, shrinkPhoto, streetAt } from "@/lib/client";
+import { api, daysSince, Place, rememberSource, shrinkPhoto, streetAt, track } from "@/lib/client";
 import { byPriority, inLine, priorityRanks } from "@/lib/priority";
 import { Suggestion, suggestPlaces } from "@/lib/places";
 import type { FollowUpdate } from "@/lib/game";
@@ -115,6 +115,8 @@ export default function App() {
   };
 
   useEffect(() => {
+    rememberSource();
+    track("visit");
     setPlayer(loadPlayer());
     const deep = Number(new URLSearchParams(window.location.search).get("p")) > 0;
     let seen = false;
@@ -189,6 +191,7 @@ export default function App() {
   const following = Object.keys(player.follows).length;
   const isFollowing = (id: number) => Boolean(player.follows[id]);
   const toggleFollow = (p: PotholeSummary) => {
+    if (!player.follows[p.id]) track("follow");
     if (isFollowing(p.id)) {
       updatePlayer((pl) => unfollow(pl, p.id));
       say("Stopped following.");
@@ -202,6 +205,7 @@ export default function App() {
     if (p && !player.follows[id]) updatePlayer((pl) => follow(pl, p));
   };
   const findStreet = (pl: Place) => {
+    track("find_street");
     leaveIntro();
     setSearchOpen(false);
     setSelectedId(null);
@@ -295,6 +299,7 @@ export default function App() {
   const sharePothole = async (id: number, street: string) => {
     const url = `${window.location.origin}/?p=${id}`;
     const text = `Corpus Christi, who else has hit this pothole on ${street || "this street"}? Help get it fixed. Let's make Corpus the first pothole-free city in America.`;
+    track("share");
     if (navigator.share) await navigator.share({ title: "No More Potholes", text, url }).catch(() => {});
     else {
       await navigator.clipboard.writeText(`${text} ${url}`).catch(() => {});
@@ -512,6 +517,8 @@ export default function App() {
           onCancel={cancelReport}
           onOpenExisting={open}
           onDone={async (id, withPhoto) => {
+            track("report");
+            if (withPhoto) track("photo");
             cancelReport();
             setSelectedId(id);
             await celebrate("report", withPhoto ? "Pothole on the map, with proof" : "Pothole on the map", id, "report");
@@ -532,6 +539,8 @@ export default function App() {
           onNext={() => (detail ? goNextCheck({ lat: detail.lat, lng: detail.lng }) : goNextCheck())}
           onChanged={async (d, action) => {
             setDetail(d);
+            if (action === "verify" || action === "fixed" || action === "repaired") track("check");
+            if (action === "photo" || action === "vote") track(action);
             if (action === "verify" || action === "fixed")
               updatePlayer((p) => follow(markChecked(p, d.id), d));
             if (action === "verify") return celebrate("verify", "Mission complete", d.id, "check");
@@ -553,6 +562,7 @@ export default function App() {
       {intro && (
         <Landing
           onStart={() => {
+            track("start");
             leaveIntro();
             setExplainer(true);
           }}
@@ -563,6 +573,7 @@ export default function App() {
         <Explainer
           stats={stats}
           onDone={(find) => {
+            track("explained");
             setExplainer(false);
             try {
               localStorage.setItem("nmp_explained", "1");
@@ -1758,6 +1769,7 @@ function MissionSheet({
       d.status === "repaired"
         ? `Remember that pothole on ${d.street || "this street"}? It's fixed! Neighbors documented it and confirmed the repair. Let's find the next one.`
         : `Corpus Christi, who else has hit this pothole on ${d.street || "this street"}? If you've seen it, confirm it here so it gets fixed. You can check your own street too.`;
+    track("share");
     if (navigator.share) await navigator.share({ title: "No More Potholes", text, url }).catch(() => {});
     else {
       await navigator.clipboard.writeText(`${text} ${url}`);

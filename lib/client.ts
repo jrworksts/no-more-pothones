@@ -62,3 +62,36 @@ export function daysSince(iso: string, until?: string | null) {
   const end = until ? new Date(until).getTime() : Date.now();
   return Math.max(0, Math.floor((end - new Date(iso).getTime()) / 86400000));
 }
+
+/* ------------------------------------------------------------------ */
+/* Launch-test analytics: first-party, anonymous, once per event per day */
+
+const SRC_KEY = "nmp_src";
+
+/** Where this browser first came from: ?utm_source=fb&utm_campaign=everybody -> "fb/everybody". */
+export function rememberSource() {
+  try {
+    const q = new URLSearchParams(window.location.search);
+    const utm = [q.get("utm_source"), q.get("utm_campaign")].filter(Boolean).join("/");
+    let ref = "";
+    if (document.referrer) {
+      const host = new URL(document.referrer).hostname.replace(/^www\./, "");
+      if (host !== window.location.hostname) ref = host;
+    }
+    const now = utm || ref;
+    if (now && !localStorage.getItem(SRC_KEY)) localStorage.setItem(SRC_KEY, now);
+  } catch {}
+}
+
+export function track(event: string) {
+  let source = "direct";
+  try {
+    source = localStorage.getItem(SRC_KEY) || "direct";
+  } catch {}
+  fetch("/api/track", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ event, source }),
+    keepalive: true,
+  }).catch(() => {});
+}
