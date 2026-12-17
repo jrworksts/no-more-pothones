@@ -13,7 +13,7 @@ import type { PotholeSummary, Status, TicketStatus } from "./types";
  * Sending is off until SMTP_PASS (and friends) are set.
  * ------------------------------------------------------------------ */
 
-export const SITE = (process.env.SITE_URL || "https://no-more-potholes.onrender.com").replace(/\/$/, "");
+export const SITE = (process.env.SITE_URL || "https://nomorepotholescc.com").replace(/\/$/, "");
 const FROM_NAME = process.env.MAIL_FROM_NAME || "No More Potholes";
 
 export function mailEnabled() {
