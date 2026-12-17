@@ -499,3 +499,11 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--purple); ou
 .scout-badge small { font-size: 12.5px; opacity: .8; }
 .up-next { margin: 4px 0 0; font-size: 14px; color: var(--purple); } .up-next b { color: var(--ivory); }
 .payoff-actions .cta { white-space: nowrap; }
+
+/* Email alerts */
+.mail-btn { align-self: flex-start; display: inline-flex; align-items: center; gap: 7px; background: none; border: 1px dashed rgba(206,138,255,.6); color: var(--purple); border-radius: 6px; padding: 7px 11px; font-size: 14px; font-weight: 700; cursor: pointer; }
+.mail-btn:hover { background: rgba(206,138,255,.1); }
+.mail-on { display: flex; align-items: center; gap: 6px; margin: 0; color: #76F2B2; font-size: 14px; font-weight: 700; }
+.mail-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.mail-form input { flex: 1 1 200px; min-width: 0; padding: 9px 11px; border-radius: 6px; border: 1px solid var(--line); background: rgba(16,23,39,.6); color: var(--ivory); font-size: 15px; }
+.mail-form small { flex-basis: 100%; font-size: 12px; opacity: .7; }
