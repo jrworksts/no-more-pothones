@@ -605,9 +605,11 @@ function AddressSearch({
   const [active, setActive] = useState(0);
   const [msg, setMsg] = useState("");
   const seq = useRef(0);
+  const picked = useRef("");
 
   useEffect(() => {
     const text = q.trim();
+    if (text === picked.current) return;
     if (text.length < 3) {
       setItems(null);
       return;
@@ -634,8 +636,12 @@ function AddressSearch({
       setMsg("That address is outside Corpus Christi.");
       return;
     }
+    seq.current++;
     setItems(null);
-    setQ(place.label.split(",")[0]);
+    const parts = place.label.split(",").map((x) => x.trim());
+    const short = /^\d+[a-z]?$/i.test(parts[0]) && parts[1] ? `${parts[0]} ${parts[1]}` : parts[0];
+    picked.current = short;
+    setQ(short);
     onPick(place);
   };
   const submit = async (e: React.FormEvent) => {
