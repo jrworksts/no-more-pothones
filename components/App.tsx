@@ -622,71 +622,26 @@ function Landing({
           potholes<span>.</span>
         </h1>
         <p className="mission-line">Let&apos;s make Corpus Christi the first pothole-free city in America.</p>
-        <p className="promise">Find the pothole you&apos;re tired of hitting. Report it, rally your neighbors, and track it until it&apos;s fixed.</p>
         <AddressSearch
           className="find-street"
           button="Find my street"
-          placeholder="Your street or address"
+          placeholder="Your street"
           onPick={(p) => go(() => onFind(p))()}
         />
         <div className="landing-actions">
-          <button className="cta-ghost" onClick={go(onReport)}>
-            <Icon name="pin" /> Report a pothole
+          <button className="cta-ghost" onClick={go(onExplore)}>
+            Enter the map <Icon name="arrow" size={18} />
           </button>
-          <button className="text-btn" onClick={go(onExplore)}>
-            Explore Corpus Christi in 3D <Icon name="arrow" size={16} />
+          <button className="text-btn" onClick={go(onReport)}>
+            <Icon name="pin" size={16} /> Report a pothole
           </button>
         </div>
-        <ol className="how">
-          <li>
-            <Icon name="pin" size={20} />
-            <span>
-              <b>Report it</b> Pin it, add a photo.
-            </span>
-          </li>
-          <li>
-            <Icon name="users" size={20} />
-            <span>
-              <b>Back it up</b> Neighbors confirm it.
-            </span>
-          </li>
-          <li>
-            <Icon name="check" size={20} />
-            <span>
-              <b>Track the fix</b> See when it&apos;s really repaired.
-            </span>
-          </li>
-        </ol>
         {stats && (
-          <button className="first151 fixed-counter" onClick={go(onStart)}>
-            <span className="counter-big">
-              <b>{stats.repaired}</b>
-              <span>
-                {stats.repaired === 0
-                  ? "potholes confirmed fixed so far. Help us get the first one."
-                  : `pothole${stats.repaired === 1 ? "" : "s"} confirmed fixed since launch`}
-              </span>
-            </span>
-            <span className="audit">
-              <span>
-                <b>{stats.byStatus.verified + stats.byStatus.scheduled}</b> confirmed open
-              </span>
-              <span>
-                <b>{stats.needsVerification}</b> waiting for a check
-              </span>
-              <span>
-                <b>{stats.medianDaysToRepair ?? "–"}</b> median days to fix
-              </span>
-            </span>
-            <span className="audit-cta">
-              Turn your street green <Icon name="arrow" size={16} />
-            </span>
-          </button>
+          <p className="landing-ticker">
+            <b>{stats.repaired}</b> fixed · <b>{stats.byStatus.verified + stats.byStatus.scheduled + stats.byStatus.reported}</b> open · <b>{stats.contributors}</b> neighbors playing
+          </p>
         )}
-        <p className="safety">
-          <Icon name="shield" size={15} /> Independent community project. Official repair requests go through Corpus
-          Christi 311. Never use your phone while driving.
-        </p>
+        <p className="safety">Never play while driving.</p>
       </div>
     </section>
   );
