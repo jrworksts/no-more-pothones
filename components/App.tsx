@@ -50,7 +50,9 @@ const CityMap = dynamic(() => import("./CityMap"), { ssr: false, loading: () => 
 const HAS_GOOGLE_3D = Boolean(process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY);
 /** Opening clip; empty string turns it off. */
 const INTRO_VIDEO =
-  "https://d8j0ntlcm91z4.cloudfront.net/user_30cCjJCkTzlG527Z8esr6wNSE2f/hf_20261217_154716_cee6043e-e4e5-426a-b9dc-d45b68269f4c.mp4";
+  "https://d8j0ntlcm91z4.cloudfront.net/user_30cCjJCkTzlG527Z8esr6wNSE2f/hf_20261217_154715_679e5828-5691-451c-8329-3e5a9d154207.mp4";
+/** Second where the clip's frame lines up with the key art; the clip holds there. */
+const CLIP_STOP = 4.0;
 
 type Draft = { lat: number; lng: number; street: string };
 type Tab = "map" | "missions" | "crews" | "impact" | "mine" | "near";
@@ -504,27 +506,16 @@ export default function App() {
 
       {intro && (
         <Landing
-          stats={stats}
-          potholes={potholes}
-          onFind={findStreet}
           onStart={() => {
             leaveIntro();
-            goNextCheck();
+            setExplainer(true);
           }}
-          onExplore={() => {
-            leaveIntro();
-            let seen = false;
-            try {
-              seen = localStorage.getItem("nmp_explained") === "1";
-            } catch {}
-            if (!seen) setExplainer(true);
-          }}
-          onReport={startReport}
         />
       )}
 
       {explainer && (
         <Explainer
+          stats={stats}
           onDone={(find) => {
             setExplainer(false);
             try {
@@ -588,98 +579,92 @@ function Slashes() {
   );
 }
 
-function Landing({
-  stats,
-  potholes,
-  onFind,
-  onStart,
-  onExplore,
-  onReport,
-}: {
-  stats: Stats | null;
-  potholes: PotholeSummary[];
-  onFind: (p: Place) => void;
-  onStart: () => void;
-  onExplore: () => void;
-  onReport: () => void;
-}) {
+function Landing({ onStart }: { onStart: () => void }) {
   const [leaving, setLeaving] = useState(false);
-  // Opening clip plays once (car hits the pothole), ends on the still art, then the words come on.
-  const [played, setPlayed] = useState(!INTRO_VIDEO);
+  // Opening clip plays once (car hits the pothole) and holds on the frame that matches the key art.
+  // "playing" -> "held" (frozen frame stays as the backdrop) or "off" (still art only).
+  const [clip, setClip] = useState<"playing" | "held" | "off">(INTRO_VIDEO ? "playing" : "off");
   const vid = useRef<HTMLVideoElement>(null);
   useEffect(() => {
-    if (played) return;
+    if (clip !== "playing") return;
     const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     let seen = false;
     try {
       seen = sessionStorage.getItem("nmp_clip") === "1";
     } catch {}
-    if (reduce || seen) return setPlayed(true);
-    const t = setTimeout(() => setPlayed(true), 9000); // never hold the page hostage
-    return () => clearTimeout(t);
-  }, [played]);
-  const finishClip = () => {
-    setPlayed(true);
+    if (reduce || seen) return setClip("off");
+    let raf = 0;
+    const tick = () => {
+      const v = vid.current;
+      if (v?.error) return setClip("off"); // failed before hydration attached onError
+      if (v && (v.currentTime >= CLIP_STOP || v.ended)) return hold();
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    const t = setTimeout(() => setClip((c) => (c === "playing" ? "off" : c)), 9000); // never hold the page hostage
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clip]);
+  const hold = () => {
+    const v = vid.current;
+    if (v) {
+      v.pause();
+      if (Math.abs(v.currentTime - CLIP_STOP) > 0.15) v.currentTime = CLIP_STOP;
+    }
+    setClip("held");
     try {
       sessionStorage.setItem("nmp_clip", "1");
     } catch {}
   };
-  const go = (fn: () => void) => () => {
-    setLeaving(true);
-    setTimeout(fn, 450);
-  };
+  const ready = clip !== "playing";
   return (
     <section className={`landing ${leaving ? "leaving" : ""}`}>
       <picture>
         <source media="(max-aspect-ratio: 4/5)" srcSet="/art/shoreline-hd-portrait.jpg" />
         <img src="/art/shoreline-hd.jpg" alt="" className="landing-art" />
       </picture>
-      {INTRO_VIDEO && (
+      {INTRO_VIDEO && clip !== "off" && (
         <video
           ref={vid}
-          className={`landing-clip ${played ? "done" : ""}`}
+          className={`landing-clip ${ready ? "done" : ""}`}
           src={INTRO_VIDEO}
           muted
           autoPlay
           playsInline
           preload="auto"
-          onEnded={finishClip}
-          onError={finishClip}
-          onClick={finishClip}
+          onEnded={hold}
+          onError={() => setClip("off")}
+          onClick={hold}
         />
       )}
-      <div className={`landing-shade ${played ? "" : "hold"}`} />
-      <div className={`landing-copy ${played ? "" : "hold"}`}>
-        <div className="place">
-          <Slashes /> Corpus Christi / Texas
+      <div className={`landing-shade ${ready ? "" : "hold"}`} />
+      {ready && (
+        <div className="landing-copy intro-in">
+          <div className="place">
+            <Slashes /> Corpus Christi / Texas
+          </div>
+          <h1>
+            No more
+            <br />
+            potholes<span>.</span>
+          </h1>
+          <p className="mission-line">Let&apos;s make Corpus Christi the first pothole-free city in America.</p>
+          <div className="landing-actions">
+            <button
+              className="cta get-started"
+              onClick={() => {
+                setLeaving(true);
+                setTimeout(onStart, 450);
+              }}
+            >
+              Get started <Icon name="arrow" />
+            </button>
+          </div>
         </div>
-        <h1>
-          No more
-          <br />
-          potholes<span>.</span>
-        </h1>
-        <p className="mission-line">Let&apos;s make Corpus Christi the first pothole-free city in America.</p>
-        <AddressSearch
-          className="find-street"
-          button="Find my street"
-          placeholder="Your street"
-          onPick={(p) => go(() => onFind(p))()}
-        />
-        <div className="landing-actions">
-          <button className="cta-ghost" onClick={go(onExplore)}>
-            Enter the map <Icon name="arrow" size={18} />
-          </button>
-          <button className="text-btn" onClick={go(onReport)}>
-            <Icon name="pin" size={16} /> Report a pothole
-          </button>
-        </div>
-        {stats && (
-          <p className="landing-ticker">
-            <b>{stats.repaired}</b> fixed · <b>{stats.byStatus.verified + stats.byStatus.scheduled + stats.byStatus.reported}</b> open · <b>{stats.contributors}</b> neighbors playing
-          </p>
-        )}
-        <p className="safety">Never play while driving.</p>
-      </div>
+      )}
     </section>
   );
 }
@@ -813,40 +798,50 @@ function AddressSearch({
   );
 }
 
-const CARDS = [
-  {
-    n: "01",
-    kicker: "The problem",
-    title: "Tired of hitting the same pothole?",
-    body: "Find it on the map, see if it's already been reported, or add it yourself in a few taps.",
-    icon: "pin",
-  },
-  {
-    n: "02",
-    kicker: "The power of neighbors",
-    title: "Make your street impossible to overlook.",
-    body: "Add photos, confirm existing reports, and show how many neighbors want it fixed.",
-    icon: "users",
-  },
-  {
-    n: "03",
-    kicker: "The payoff",
-    title: "See what happens next.",
-    body: "Follow a pothole, see when the city opens or closes a work order, and help confirm when it's really fixed.",
-    icon: "check",
-  },
-];
+function walkthrough(stats: Stats | null) {
+  const open = stats ? stats.byStatus.verified + stats.byStatus.scheduled + stats.byStatus.reported : null;
+  return [
+    {
+      kicker: "The mission",
+      title: "Make Corpus Christi pothole-free.",
+      body:
+        open !== null
+          ? `We put every pothole we know about on one map and follow each one until it's fixed. Right now: ${open} open, ${stats!.repaired} fixed since launch.`
+          : "We put every pothole we know about on one map and follow each one until it's fixed.",
+      icon: "flame",
+    },
+    {
+      kicker: "The map",
+      title: "Every street is a block. Turn yours green.",
+      body: "Purple blocks need someone to check them. Orange blocks have a confirmed pothole. Green blocks are clear. Gold blocks have had 3 or more fixed.",
+      icon: "pin",
+    },
+    {
+      kicker: "How you play",
+      title: "Check it. Vote it. Report it.",
+      body: "Tap a pothole to say if it's still there, vote to move it up the fix-first list, or report a new one with a photo. Every move earns XP for your neighborhood crew.",
+      icon: "thumb",
+    },
+    {
+      kicker: "The payoff",
+      title: "Follow it until it's fixed.",
+      body: "The most-voted potholes rise to the top of the fix-first list. When a crew fills one, neighbors confirm it and the block goes green.",
+      icon: "check",
+    },
+  ];
+}
 
-function Explainer({ onDone }: { onDone: (find: boolean) => void }) {
+function Explainer({ stats, onDone }: { stats: Stats | null; onDone: (find: boolean) => void }) {
+  const cards = walkthrough(stats);
   const [i, setI] = useState(0);
-  const c = CARDS[i];
-  const last = i === CARDS.length - 1;
+  const c = cards[i];
+  const last = i === cards.length - 1;
   return (
     <div className="explainer-wrap">
-      <div className="explainer glass clip" role="dialog" aria-label="How No More Potholes works">
+      <div className="explainer glass clip" role="dialog" aria-label="How No More Potholes works" key={i}>
         <div className="sheet-head">
           <span className="kicker orange">
-            {c.n} / {c.kicker}
+            {String(i + 1).padStart(2, "0")} / {c.kicker}
           </span>
           <button className="text-btn" onClick={() => onDone(false)}>
             Skip
@@ -858,14 +853,23 @@ function Explainer({ onDone }: { onDone: (find: boolean) => void }) {
         <h2 className="display">{c.title}</h2>
         <p>{c.body}</p>
         <div className="dots">
-          {CARDS.map((_, k) => (
+          {cards.map((_, k) => (
             <i key={k} className={k === i ? "on" : ""} />
           ))}
         </div>
         <button className="cta wide" onClick={() => (last ? onDone(true) : setI(i + 1))}>
           {last ? "Find my street" : "Next"} <Icon name="arrow" />
         </button>
-        <p className="safety">Independent community project. Official repair requests go through Corpus Christi 311.</p>
+        {last ? (
+          <button className="text-btn" onClick={() => onDone(false)}>
+            Just look around
+          </button>
+        ) : i > 0 ? (
+          <button className="text-btn" onClick={() => setI(i - 1)}>
+            Back
+          </button>
+        ) : null}
+        <p className="safety">Never play while driving. Independent community project; official repair requests go through Corpus Christi 311.</p>
       </div>
     </div>
   );
