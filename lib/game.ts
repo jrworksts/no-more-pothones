@@ -52,9 +52,9 @@ export const STARTER: { key: StarterKey; title: string; hint: string; go: string
   },
   {
     key: "report",
-    title: "Report a new one with a photo",
-    hint: "Next time you're parked near a pothole that's not on the map, snap it and drop a pin.",
-    go: "Report a pothole",
+    title: "Add photo proof",
+    hint: "Snap a photo of a pothole already on the map, or report a new one next time you're parked near it.",
+    go: "Find one to photograph",
   },
 ];
 export const FOUNDING_SCOUT = "founding-scout";

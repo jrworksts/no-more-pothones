@@ -13,6 +13,7 @@ import {
   TICKET_LABEL,
   VERIFY_THRESHOLD,
   needsVerification,
+  distanceMeters,
 } from "@/lib/types";
 import { api, daysSince, Place, rememberSource, shrinkPhoto, streetAt, track } from "@/lib/client";
 import { byPriority, inLine, priorityRanks } from "@/lib/priority";
@@ -48,6 +49,8 @@ import {
   nextStarter,
 } from "@/lib/game";
 import { BEACON_GLYPH, GLYPH } from "@/lib/icons";
+import { buzz, burst, flyXp, isMuted, setMuted, sfx, shockwave, tapPoint, trackTaps } from "@/lib/fx";
+import { nickname, oneLiner } from "@/lib/personality";
 import { BLOCK_META, BlockColor, blockId, buildBlocks, greenShare } from "@/lib/blocks";
 import type { MapMode } from "./CityMap";
 
@@ -110,6 +113,21 @@ export default function App() {
   const [explainer, setExplainer] = useState(false);
 
   const fly = (lat: number, lng: number) => setFlyTo({ lat, lng, key: Date.now() });
+  const [muted, setMute] = useState(false);
+  useEffect(() => {
+    setMute(isMuted());
+    const off = trackTaps();
+    // A soft tick on the main buttons; the bigger sounds come from the rewards themselves.
+    const tick = (e: MouseEvent) => {
+      const b = (e.target as HTMLElement).closest?.("button");
+      if (b && b.matches(".cta, .cta-ghost, .chip-btn, .tabs button, .explainer .text-btn, .mail-btn")) sfx("tap");
+    };
+    document.addEventListener("click", tick, true);
+    return () => {
+      off();
+      document.removeEventListener("click", tick, true);
+    };
+  }, []);
   const say = (msg: string) => {
     setToast(msg);
     setTimeout(() => setToast((t) => (t === msg ? null : t)), 4000);
@@ -278,6 +296,11 @@ export default function App() {
     }
   };
   /** One-tap vote from the "Your street" list. Voting also follows the pothole. */
+  const voteFx = () => {
+    sfx("vote");
+    buzz(18);
+    burst("#CE8AFF");
+  };
   const quickVote = async (p: PotholeSummary) => {
     if (votedIds.includes(p.id)) return;
     setVoted(p.id, true);
@@ -295,12 +318,14 @@ export default function App() {
       return;
     }
     track("vote");
+    voteFx();
     if (!player.follows[p.id]) updatePlayer((pl) => follow(pl, p));
     if (!player.starter.includes("vote")) {
       await celebrate("vote", "Vote counted", p.id, "vote");
       return;
     }
     updatePlayer((pl) => award(pl, "vote"));
+    flyXp(XP.vote);
     const next = await refresh().catch(() => null);
     const r = priorityRanks(next?.list ?? potholes.map((x) => (x.id === p.id ? { ...x, votes: x.votes + 1 } : x))).get(p.id);
     say(r ? `Vote counted. It's #${r} on the fix-first list. You're following it.` : "Vote counted. You're following it.");
@@ -361,6 +386,12 @@ export default function App() {
     const prevList = potholes;
     const prevStats = stats;
     if (action) updatePlayer((p) => award(p, action));
+    const origin = tapPoint();
+    if (action) {
+      flyXp(XP[action], origin);
+      if (action !== "vote") burst(action === "repair" ? "#76F2B2" : "#FF7800", origin);
+      buzz(20);
+    }
     let starter: Payoff["starter"];
     if (starterKey && !player.starter.includes(starterKey)) {
       const after = finishStarter(player, starterKey);
@@ -374,12 +405,14 @@ export default function App() {
     const nextStats = next?.s ?? prevStats;
     const p = list.find((x) => x.id === potholeId) || prevList.find((x) => x.id === potholeId);
     const lines: Payoff["lines"] = [];
+    let blockChanged: string | null = null;
     if (p) {
       const id = blockId(p.lat, p.lng);
       const before = buildBlocks(prevList).get(id);
       const after = buildBlocks(list).get(id);
       if (after) {
         const m = BLOCK_META[after.color];
+        if (before && before.color !== after.color) blockChanged = m.hex;
         if (!before || before.color !== after.color)
           lines.push({ icon: "map", color: m.hex, text: `Your block is now ${after.color === "green" || after.color === "gold" ? "green" : m.label.toLowerCase()}.` });
         else if (after.color === "green" || after.color === "gold")
@@ -417,6 +450,16 @@ export default function App() {
         ? `${fixed} pothole${fixed === 1 ? "" : "s"} confirmed fixed since launch. Next stop: a pothole-free Corpus.`
         : "We just launched. Every fix your neighbors confirm gets counted here, on the way to a pothole-free Corpus.",
     });
+    // Big moments get the full screen; everything else celebrates in place and keeps you moving.
+    const big = Boolean(starter) || Boolean(blockChanged) || action === "repair";
+    if (blockChanged) shockwave(blockChanged, origin);
+    if (!big) {
+      const crew = lines.find((l) => l.icon === "flag");
+      say(`${title}. ${crew ? crew.text : p ? `${nickname(p)} has been warned.` : ""}`.trim());
+      return;
+    }
+    if (starter?.badge || action === "repair") sfx("fanfare");
+    else if (!blockChanged) sfx("fixed");
     setPayoff({
       xp: action ? XP[action] : 0,
       title,
@@ -428,7 +471,8 @@ export default function App() {
   };
   const sharePothole = async (id: number, street: string) => {
     const url = `${window.location.origin}/?p=${id}`;
-    const text = `Corpus Christi, who else has hit this pothole on ${street || "this street"}? Help get it fixed. Let's make Corpus the first pothole-free city in America.`;
+    const known = potholes.find((x) => x.id === id);
+    const text = `Corpus Christi, who else has met ${known ? nickname(known) : "this pothole"} on ${street || "this street"}? Help get it fixed. Let's make Corpus the first pothole-free city in America.`;
     track("share");
     if (navigator.share) await navigator.share({ title: "No More Potholes", text, url }).catch(() => {});
     else {
@@ -463,8 +507,18 @@ export default function App() {
       goNextCheck(spot ?? undefined);
       say("Only answer if you've seen it this week.");
     } else {
-      startReport();
-      say("Add a photo. Proof moves it up the list.");
+      // Photo proof: open the nearest pothole that has no photo yet (a new report counts too).
+      const from = spot ?? (selectedId ? potholes.find((x) => x.id === selectedId) : null);
+      const pool = potholes.filter((x) => x.status !== "repaired" && x.photoCount === 0);
+      const near = from ? pool.sort((a, b) => distanceMeters(from.lat, from.lng, a.lat, a.lng) - distanceMeters(from.lat, from.lng, b.lat, b.lng))[0] : pool[0];
+      if (near) {
+        setTab("map");
+        open(near);
+        say("Add a photo when you're parked nearby. Or tap Report pothole for a new one.");
+      } else {
+        startReport();
+        say("Add a photo. Proof moves it up the list.");
+      }
     }
   };
 
@@ -538,6 +592,18 @@ export default function App() {
               <Icon name="flame" size={16} /> {days}<span className="label"> day streak</span>
             </div>
           )}
+          <button
+            className="glass mute-btn"
+            aria-label={muted ? "Turn sound on" : "Turn sound off"}
+            title={muted ? "Sound off" : "Sound on"}
+            onClick={() => {
+              setMuted(!muted);
+              setMute(!muted);
+              if (muted) setTimeout(() => sfx("vote"), 0);
+            }}
+          >
+            {muted ? "🔇" : "🔊"}
+          </button>
           <button
             className="glass player"
             onClick={() => setTab(tab === "mine" ? "map" : "mine")}
@@ -684,11 +750,13 @@ export default function App() {
               updatePlayer((p) => follow(markChecked(p, d.id), d));
             if (action === "verify") return celebrate("verify", "Mission complete", d.id, "check");
             if (action === "fixed") return celebrate("verify", `Repair reported. ${REPAIR_THRESHOLD} neighbors turn it green`, d.id, "check");
-            if (action === "photo") return celebrate("photo", "Evidence added", d.id);
+            if (action === "photo") return celebrate("photo", "Evidence added", d.id, "report");
             if (action === "repaired") return celebrate("repair", "One down, Corpus", d.id);
+            if (action === "vote") voteFx();
             if (action === "vote" && !player.starter.includes("vote")) return celebrate("vote", "Vote counted", d.id, "vote");
             if (action === "vote") {
               updatePlayer((p) => award(p, "vote"));
+              flyXp(XP.vote);
               const r = priorityRanks(potholes.map((p) => (p.id === d.id ? { ...p, votes: d.votes } : p))).get(d.id);
               say(r ? `Vote counted. It's #${r} on the fix-first list.` : "Vote counted.");
             }
@@ -1068,8 +1136,8 @@ function Explainer({ stats, onDone }: { stats: Stats | null; onDone: (find: bool
           <span className="kicker orange">
             {String(i + 1).padStart(2, "0")} / {c.kicker}
           </span>
-          <button className="text-btn" onClick={() => onDone(false)}>
-            Skip
+          <button className="skip-chip" onClick={() => onDone(false)}>
+            Skip intro <Icon name="close" size={14} />
           </button>
         </div>
         <div className="explainer-icon">
@@ -1383,6 +1451,7 @@ function Near({
                 </span>
                 <span className="grow">
                   <strong>{p.street || potholeName(p)}</strong>
+                  <em className="aka">{nickname(p)}</em>
                   <small>
                     {BEACON[k].label} · {awayFrom(spot, p, d)}
                   </small>
@@ -2019,7 +2088,10 @@ function MissionSheet({
           </button>
         </span>
       </div>
-      <h2 className="display">{d.nickname || d.street || `Pothole #${d.id}`}</h2>
+      <h2 className="display">{d.street || `Pothole #${d.id}`}</h2>
+      <p className="persona">
+        aka <b>{nickname(d)}</b>. <i>{oneLiner(d)}</i>
+      </p>
       <div className="row">
         <button className={`follow-btn big ${following ? "on" : ""}`} onClick={onFollow}>
           {following ? <Icon name="check" size={16} /> : <Icon name="plus" size={16} />}

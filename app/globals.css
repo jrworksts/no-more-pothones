@@ -528,3 +528,22 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--purple); ou
 /* One-tap vote in the "Your street" list */
 .follow-btn.vote { display: inline-flex; align-items: center; gap: 6px; }
 .follow-btn.vote[disabled] { cursor: default; opacity: 1; }
+
+/* ---------- Game feel ---------- */
+button { -webkit-tap-highlight-color: transparent; }
+.cta, .cta-ghost, .chip-btn, .vote-btn, .follow-btn, .mail-btn, .tabs button, .report-btn, .icon-btn, .player, .mute-btn, .skip-chip {
+  transition: transform .18s cubic-bezier(.3,1.7,.5,1), filter .15s ease, background-color .15s ease; }
+.cta:active, .cta-ghost:active, .chip-btn:active, .vote-btn:active, .follow-btn:active, .mail-btn:active, .tabs button:active, .report-btn:active, .icon-btn:active, .player:active, .mute-btn:active, .skip-chip:active {
+  transform: scale(.93); transition-duration: .06s; }
+.fly-xp { position: fixed; z-index: 100; pointer-events: none; font-family: var(--display, inherit); font-weight: 900; font-style: italic; font-size: 22px; color: #CE8AFF;
+  text-shadow: 0 2px 0 #3a1d5c, 0 0 18px rgba(206,138,255,.8); white-space: nowrap; }
+.spark { position: fixed; z-index: 99; width: 8px; height: 8px; border-radius: 2px; pointer-events: none; }
+.shockwave { position: fixed; z-index: 98; width: 120px; height: 120px; border-radius: 50%; border: 4px solid; pointer-events: none; }
+.mute-btn { width: 40px; height: 40px; display: grid; place-items: center; font-size: 17px; border-radius: 50%; cursor: pointer; padding: 0; }
+.persona { margin: -2px 0 4px; font-size: 14.5px; line-height: 1.4; color: rgba(255,245,223,.85); }
+.persona b { color: var(--orange); font-style: italic; }
+.persona i { color: rgba(255,245,223,.7); }
+.near-row .aka { display: block; font-size: 12.5px; font-style: italic; color: var(--orange); opacity: .9; }
+.skip-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; border: 1px solid rgba(255,245,223,.35); background: rgba(255,245,223,.08); color: var(--ivory); font-weight: 700; font-size: 13.5px; cursor: pointer; }
+.skip-chip:hover { background: rgba(255,245,223,.16); }
+@media (max-width: 760px) { .mute-btn { width: 34px; height: 34px; font-size: 15px; } }
