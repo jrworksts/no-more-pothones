@@ -24,6 +24,8 @@ export interface Player {
   xp: number;
   /** Potholes this device has already checked, so "next check" moves on. */
   checked: number[];
+  /** Potholes this device follows, with what they looked like when last seen. */
+  follows: Record<string, Snapshot>;
   neighborhood: string | null;
   /** Local dates (YYYY-MM-DD) with at least one contribution, newest last. */
   days: string[];
@@ -31,15 +33,23 @@ export interface Player {
 }
 
 const KEY = "nmp_player";
+export const newPlayer = (): Player => ({ xp: 0, checked: [], follows: {}, neighborhood: null, days: [], actions: 0 });
 const today = () => new Date().toLocaleDateString("en-CA");
 
 export function loadPlayer(): Player {
   try {
     const p = JSON.parse(localStorage.getItem(KEY) || "null");
     if (p && typeof p.xp === "number")
-      return { xp: p.xp, checked: p.checked || [], neighborhood: p.neighborhood ?? null, days: p.days || [], actions: p.actions || 0 };
+      return {
+        xp: p.xp,
+        checked: p.checked || [],
+        follows: p.follows || {},
+        neighborhood: p.neighborhood ?? null,
+        days: p.days || [],
+        actions: p.actions || 0,
+      };
   } catch {}
-  return { xp: 0, checked: [], neighborhood: null, days: [], actions: 0 };
+  return newPlayer();
 }
 
 export function savePlayer(p: Player) {
@@ -161,4 +171,77 @@ export function nextCheck(
   if (!list.length) return null;
   if (near) return list.reduce((a, b) => (distanceMeters(near.lat, near.lng, a.lat, a.lng) <= distanceMeters(near.lat, near.lng, b.lat, b.lng) ? a : b));
   return list[0];
+}
+
+/* ------------------------------------------------------------------
+ * Following potholes ("Did they fix mine?")
+ * ------------------------------------------------------------------ */
+
+export interface Snapshot {
+  status: PotholeSummary["status"];
+  ticketStatus: PotholeSummary["ticketStatus"];
+  votes: number;
+  photoCount: number;
+  lastConfirmedAt: string;
+}
+
+export const snap = (p: PotholeSummary): Snapshot => ({
+  status: p.status,
+  ticketStatus: p.ticketStatus,
+  votes: p.votes,
+  photoCount: p.photoCount,
+  lastConfirmedAt: p.lastConfirmedAt,
+});
+
+export function follow(pl: Player, p: PotholeSummary): Player {
+  return { ...pl, follows: { ...pl.follows, [p.id]: snap(p) } };
+}
+export function unfollow(pl: Player, id: number): Player {
+  const f = { ...pl.follows };
+  delete f[id];
+  return { ...pl, follows: f };
+}
+/** Mark every followed pothole as seen in its current state. */
+export function markSeen(pl: Player, potholes: PotholeSummary[]): Player {
+  const f = { ...pl.follows };
+  for (const p of potholes) if (f[p.id]) f[p.id] = snap(p);
+  return { ...pl, follows: f };
+}
+
+export interface FollowUpdate {
+  pothole: PotholeSummary;
+  lines: string[];
+}
+
+/** What changed on followed potholes since the device last looked. */
+export function followUpdates(pl: Player, potholes: PotholeSummary[]): FollowUpdate[] {
+  const out: FollowUpdate[] = [];
+  for (const p of potholes) {
+    const old = pl.follows[p.id];
+    if (!old) continue;
+    const lines: string[] = [];
+    if (old.status !== p.status) {
+      if (p.status === "repaired") lines.push("Neighbors confirmed it's fixed. One down!");
+      else if (p.status === "verified") lines.push("Neighbors confirmed it's a real hazard.");
+      else if (p.status === "scheduled") lines.push("A repair is scheduled.");
+      else lines.push("Its status changed.");
+    }
+    if (old.ticketStatus !== p.ticketStatus) {
+      if (p.ticketStatus === "filed") lines.push("The city has a work order for it now.");
+      if (p.ticketStatus === "closed") lines.push("The city closed its work order. Did they fix it?");
+    }
+    if (p.lastConfirmedAt > old.lastConfirmedAt && old.status === p.status) lines.push("A neighbor checked it again.");
+    if (p.photoCount > old.photoCount) lines.push("New photo added.");
+    if (p.votes > old.votes) lines.push(`${p.votes - old.votes} more neighbor${p.votes - old.votes === 1 ? "" : "s"} want it fixed.`);
+    if (lines.length) out.push({ pothole: p, lines });
+  }
+  return out;
+}
+
+/** Potholes within a radius of a point, nearest first. */
+export function nearby(potholes: PotholeSummary[], lat: number, lng: number, radius = 600) {
+  return potholes
+    .map((p) => ({ p, d: distanceMeters(lat, lng, p.lat, p.lng) }))
+    .filter((x) => x.d <= radius)
+    .sort((a, b) => a.d - b.d);
 }
