@@ -9,7 +9,7 @@ const description =
   "A live 3D map of Corpus Christi's potholes. Pick your neighborhood, check a pothole, earn XP, and help get the city fixed.";
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://no-more-potholes.onrender.com"),
+  metadataBase: new URL("https://nomorepotholescc.com"),
   title: "No More Potholes · Corpus Christi",
   description,
   openGraph: { title: "No More Potholes · Corpus Christi", description, images: ["/art/og.jpg"] },

@@ -14,7 +14,7 @@ const DEFAULT_URL =
 const WHERE = "UPPER(DESCRIPTIO) LIKE 'STREET OPERATIONS%POTHOLE%' OR UPPER(DESCRIPTIO) LIKE 'POTHOLE%'";
 /** A resident report this close to a city work order is treated as the same pothole. */
 const MATCH_METERS = 30;
-const UA = "NoMorePotholes/1.0 (+https://no-more-potholes.onrender.com)";
+const UA = "NoMorePotholes/1.0 (+https://nomorepotholescc.com)";
 
 export interface CityWorkOrder {
   woNum: string;
