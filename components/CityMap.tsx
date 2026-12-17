@@ -64,6 +64,7 @@ export default function CityMap(props: Props) {
   // blurry first tiles. A shared pothole link (?p=) also waits until the camera has jumped there.
   const [veil, setVeil] = useState(() => props.mode === "photoreal" && HAS_GOOGLE_3D);
   const veilRef = useRef(veil);
+  const [jumped, setJumped] = useState(0);
   const pendingJump = useRef(typeof window !== "undefined" && Boolean(new URLSearchParams(window.location.search).get("p")));
   const settleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dropVeil = () => {
@@ -157,8 +158,9 @@ export default function CityMap(props: Props) {
     if (pendingJump.current) {
       // A shared link: go straight there so the 3D tiles load once, sharp, behind the cover.
       pendingJump.current = false;
-      mapRef.current.jumpTo({ center: [props.flyTo.lng, props.flyTo.lat], zoom: 17.2, pitch: 60, bearing: mapRef.current.getBearing() });
-      checkSharp();
+      mapRef.current.jumpTo({ center: [props.flyTo.lng, props.flyTo.lat], zoom: 17.2, pitch: 52, bearing: mapRef.current.getBearing() });
+      setJumped(Date.now()); // start loading Google tiles only now, for this spot
+      setTimeout(dropVeil, 3500); // the area around the pothole is sharp by now; the horizon can finish in view
       return;
     }
     mapRef.current.flyTo({
@@ -182,7 +184,8 @@ export default function CityMap(props: Props) {
     const layers: Layer[] = [];
     const photoreal = props.mode === "photoreal" && HAS_GOOGLE_3D;
 
-    if (photoreal) {
+    // On a shared link, don't spend the first seconds loading tiles for a view we're about to leave.
+    if (photoreal && !pendingJump.current) {
       layers.push(
         new Tile3DLayer({
           id: "google-3d",
@@ -332,7 +335,7 @@ export default function CityMap(props: Props) {
       layers,
       getCursor: ({ isHovering }) => (propsRef.current.placing ? "crosshair" : isHovering ? "pointer" : "grab"),
     });
-  }, [props.potholes, props.selectedId, props.mode, props.draftPin, props.showBlocks, ready]);
+  }, [props.potholes, props.selectedId, props.mode, props.draftPin, props.showBlocks, ready, jumped]);
 
   // Placeholder buildings only show in the plain street map; under Google 3D they just flash first.
   useEffect(() => {
