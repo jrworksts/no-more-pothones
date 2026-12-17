@@ -14,8 +14,12 @@ import { api, daysSince } from "@/lib/client";
 
 type Tab = "to_file" | "waiting" | "fixed_unconfirmed" | "all";
 const TABS: { id: Tab; label: string; hint: string }[] = [
-  { id: "to_file", label: "To file with 311", hint: "Open potholes nobody has filed with the city yet. Oldest first." },
-  { id: "waiting", label: "Waiting on the city", hint: "Filed with 311 but not fixed yet. Check MyCC311 for updates." },
+  {
+    id: "to_file",
+    label: "Not with the city yet",
+    hint: "Resident reports with no matching city work order yet. The sync links them automatically when the city adds one nearby. Filing one by hand is optional.",
+  },
+  { id: "waiting", label: "City work order open", hint: "The city has a work order or 311 ticket, and it isn't confirmed fixed yet." },
   {
     id: "fixed_unconfirmed",
     label: "311 closed, not confirmed fixed",
@@ -77,14 +81,17 @@ export default function Admin() {
     <div className="admin">
       <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
         <div>
-          <h1>311 filing queue</h1>
+          <h1>City tracking</h1>
           <p className="muted small">
-            MyCC311 has no public API, so reports are filed by hand. File each one through{" "}
+            Pothole work orders sync automatically from the city's public Work Orders feed every few hours and are
+            matched to resident reports within 30 m. MyCC311 itself has no public API, so anything filed by hand goes
+            through{" "}
             <a href={CITY_311_URL} target="_blank" rel="noreferrer">
               the city's 311 service
             </a>
-            , then paste the ticket number here.
+            .
           </p>
+          <SyncStatus token={token} onDone={refresh} />
         </div>
         <div className="row">
           <a className="ghost" href="/">
@@ -117,6 +124,49 @@ export default function Admin() {
       {rows.map((p) => (
         <AdminCard key={p.id} p={p} token={token} onChanged={refresh} />
       ))}
+    </div>
+  );
+}
+
+interface SyncResult {
+  at: string;
+  feedUpdatedAt: string | null;
+  inFeed: number;
+  added: number;
+  linked: number;
+  alreadyKnown: number;
+  error?: string;
+}
+
+function SyncStatus({ token, onDone }: { token: string; onDone: () => void }) {
+  const [last, setLast] = useState<SyncResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api<{ lastSync: SyncResult | null }>("/api/admin", { headers: { authorization: `Bearer ${token}` } })
+      .then((r) => setLast(r.lastSync))
+      .catch(() => {});
+  }, [token]);
+  const run = async () => {
+    setBusy(true);
+    try {
+      setLast(await api<SyncResult>("/api/admin/sync", { method: "POST", headers: { authorization: `Bearer ${token}` } }));
+      onDone();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="row" style={{ alignItems: "center", marginTop: 8 }}>
+      <button className="ghost" disabled={busy} onClick={run}>
+        {busy ? "Syncing… (can take a few minutes)" : "Sync city work orders now"}
+      </button>
+      <span className="muted small">
+        {last
+          ? last.error
+            ? `Last sync failed: ${last.error}`
+            : `Last sync ${new Date(last.at).toLocaleString()}: ${last.inFeed} pothole work orders in the city feed, ${last.added} added, ${last.linked} linked to resident reports.${last.feedUpdatedAt ? ` City last updated the feed ${new Date(last.feedUpdatedAt).toLocaleDateString()}.` : ""}`
+          : "No sync since the server started."}
+      </span>
     </div>
   );
 }

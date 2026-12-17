@@ -328,7 +328,7 @@ function Scoreboard({
             <Tile label="Reported" value={stats.discovered} />
             <Tile label="Fixed" value={stats.repaired} accent="#22c55e" />
             <Tile label="Still open" value={stats.active} accent="#ef4444" />
-            <Tile label="Filed with 311" value={stats.filed} />
+            <Tile label="City has it" value={stats.filed} />
             <Tile label="Need a check" value={stats.needsVerification} accent="#f97316" />
             <Tile
               label="Median days to fix"
@@ -563,12 +563,11 @@ function ReportForm({
         </button>
       )}
       <p className="muted small">
-        Our team files every report with the city's 311 system and tracks it until it's fixed. You can also report it
-        yourself through{" "}
+        We match reports to the city's public work orders automatically. If the city doesn't have it yet, call 311 or
+        use the MyCC311 app, then add the ticket number here.{" "}
         <a href={CITY_311_URL} target="_blank" rel="noreferrer">
-          the city's 311 service
+          City 311 info
         </a>
-        .
       </p>
     </aside>
   );
@@ -686,6 +685,7 @@ function PotholePanel({
           {TICKET_LABEL[d.ticketStatus]}
           {d.ticketNumber ? ` · #${d.ticketNumber}` : ""}
         </span>
+        {d.source === "city" && <span className="chip ticket">From city records</span>}
         {d.funded && <span className="chip funded">Funding secured</span>}
       </div>
 
@@ -724,8 +724,11 @@ function PotholePanel({
           <dd>{d.votes}</dd>
         </div>
         <div>
-          <dt>{repaired ? "Took to fix" : "Days unresolved"}</dt>
-          <dd>{daysSince(d.createdAt, d.repairedAt)} days</dd>
+          <dt>{repaired ? "Took to fix" : d.source === "city" ? "On the city's list for" : "Days unresolved"}</dt>
+          <dd>
+            {d.source === "city" && !repaired ? "at least " : ""}
+            {daysSince(d.createdAt, d.repairedAt)} days
+          </dd>
         </div>
         <div>
           <dt>Neighbors confirming</dt>
@@ -795,7 +798,9 @@ function PotholePanel({
       {!repaired && (
         <p className="muted small">
           Turns orange once 3 neighbors confirm it and green once 3 say it's fixed.{" "}
-          {d.ticketStatus === "not_filed" ? "We'll file it with the city's 311 system. " : ""}
+          {d.ticketStatus === "not_filed"
+            ? "The city doesn't have a work order for this yet. Calling 311 or using MyCC311 gets one started. "
+            : ""}
           <a href={CITY_311_URL} target="_blank" rel="noreferrer">
             City 311 info
           </a>

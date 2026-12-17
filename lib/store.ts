@@ -8,6 +8,7 @@ import {
   NewPothole,
   PhotoKind,
   PotholeDetail,
+  PotholeSource,
   PotholeSummary,
   REPAIR_THRESHOLD,
   ReportKind,
@@ -110,6 +111,7 @@ const cleanTicket = (s: string) => s.replace(/[^\w\- #]/g, "").trim().slice(0, 4
 
 interface JsonPothole extends NewPothole {
   id: number;
+  source: PotholeSource;
   status: Status;
   neighborhood: string;
   proSeverity: number | null;
@@ -155,6 +157,7 @@ class JsonStore implements Store {
       p.ticketStatus ??= p.ticketNumber ? "filed" : "not_filed";
       p.ticketFiledAt ??= null;
       p.ticketClosedAt ??= null;
+      p.source ??= "community";
     }
     for (const f of this.db!.photos) f.kind ??= "before";
     return this.db!;
@@ -194,6 +197,7 @@ class JsonStore implements Store {
       funded: p.funded,
       ticketStatus: p.ticketStatus,
       ticketNumber: p.ticketNumber,
+      source: p.source,
       votes: db.votes.filter((v) => v.potholeId === p.id).length,
       photoCount: db.photos.filter((f) => f.potholeId === p.id).length,
       createdAt: p.createdAt,
@@ -242,6 +246,7 @@ class JsonStore implements Store {
         ...p,
         ticketNumber,
         id,
+        source: p.source || "community",
         status: "reported",
         neighborhood: neighborhoodOf(p.lat, p.lng),
         proSeverity: null,
@@ -253,7 +258,7 @@ class JsonStore implements Store {
         repairedAt: null,
         device,
       });
-      db.reports.push({ potholeId: id, kind: "still_there", device, createdAt: now });
+      if (p.source !== "city") db.reports.push({ potholeId: id, kind: "still_there", device, createdAt: now });
       return id;
     });
   }
@@ -387,6 +392,8 @@ alter table potholes add column if not exists ticket_status text not null defaul
 alter table potholes add column if not exists ticket_number text not null default '';
 alter table potholes add column if not exists ticket_filed_at timestamptz;
 alter table potholes add column if not exists ticket_closed_at timestamptz;
+alter table potholes add column if not exists source text not null default 'community';
+create index if not exists potholes_ticket on potholes(ticket_number);
 update potholes set status = 'verified', funded = true where status = 'funded';
 create table if not exists photos (
   id serial primary key,
@@ -435,6 +442,7 @@ const toSummary = (r: Row): PotholeSummary => ({
   funded: r.funded,
   ticketStatus: r.ticket_status,
   ticketNumber: r.ticket_number,
+  source: r.source,
   votes: r.votes,
   photoCount: r.photo_count,
   createdAt: iso(r.created_at)!,
@@ -467,7 +475,13 @@ class PgStore implements Store {
   }
 
   private async q(sql: string, params: unknown[] = []) {
-    await this.ready;
+    try {
+      await this.ready;
+    } catch (e) {
+      // Database wasn't reachable at startup (e.g. still booting): retry the migration next time.
+      this.ready = this.migrate();
+      throw e;
+    }
     return (await this.pool.query(sql, params)).rows;
   }
 
@@ -506,8 +520,8 @@ class PgStore implements Store {
     const ticket = cleanTicket(p.ticketNumber);
     const [row] = await this.q(
       `insert into potholes (lat, lng, street, nickname, description, severity, device, neighborhood,
-         ticket_number, ticket_status, ticket_filed_at)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9::text,$10, case when $9::text <> '' then now() end) returning id`,
+         ticket_number, ticket_status, ticket_filed_at, source)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9::text,$10, case when $9::text <> '' then now() end, $11) returning id`,
       [
         p.lat,
         p.lng,
@@ -519,8 +533,10 @@ class PgStore implements Store {
         neighborhoodOf(p.lat, p.lng),
         ticket,
         ticket ? "filed" : "not_filed",
+        p.source || "community",
       ],
     );
+    if (p.source === "city") return row.id as number;
     await this.q("insert into reports (pothole_id, kind, device) values ($1, 'still_there', $2) on conflict do nothing", [
       row.id,
       device,

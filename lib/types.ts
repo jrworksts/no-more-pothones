@@ -13,9 +13,9 @@ export const STATUS_META: Record<Status, { label: string; color: [number, number
 export const TICKET_STATUSES = ["not_filed", "filed", "closed"] as const;
 export type TicketStatus = (typeof TICKET_STATUSES)[number];
 export const TICKET_LABEL: Record<TicketStatus, string> = {
-  not_filed: "Not filed with 311 yet",
-  filed: "Filed with 311",
-  closed: "311 ticket closed",
+  not_filed: "Not with the city yet",
+  filed: "City work order open",
+  closed: "City closed the work order",
 };
 
 /** Distinct devices that must say "still there" before a report becomes community verified. */
@@ -39,6 +39,7 @@ export interface PotholeSummary {
   funded: boolean;
   ticketStatus: TicketStatus;
   ticketNumber: string;
+  source: PotholeSource;
   votes: number;
   photoCount: number;
   createdAt: string;
@@ -77,7 +78,11 @@ export interface NewPothole {
   severity: number;
   /** Set when the reporter already filed it with 311 themselves. */
   ticketNumber: string;
+  /** "city" = loaded from the city's public work-order feed. */
+  source?: PotholeSource;
 }
+
+export type PotholeSource = "community" | "city";
 
 export interface AdminUpdate {
   status?: Status;
