@@ -29,6 +29,9 @@ function mailer() {
       host: process.env.SMTP_HOST || "smtp.gmail.com",
       port,
       secure: port === 465,
+      // Greet the server with a real domain. Render's hostname has no dot, so nodemailer would say
+      // "EHLO [127.0.0.1]", and Bluehost/HostGator's outbound filter (fightspamHG) silently drops that mail.
+      name: process.env.SMTP_HELO || (process.env.SMTP_USER || "").split("@")[1] || undefined,
       auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
     });
   }
