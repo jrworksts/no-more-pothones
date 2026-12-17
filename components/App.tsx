@@ -43,6 +43,7 @@ import {
   streak,
 } from "@/lib/game";
 import { BEACON_GLYPH, GLYPH } from "@/lib/icons";
+import { BLOCK_META, BlockColor, blockId, buildBlocks, greenShare } from "@/lib/blocks";
 import type { MapMode } from "./CityMap";
 
 const CityMap = dynamic(() => import("./CityMap"), { ssr: false, loading: () => <div className="map" /> });
@@ -51,7 +52,13 @@ const HAS_GOOGLE_3D = Boolean(process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY);
 type Draft = { lat: number; lng: number; street: string };
 type Tab = "map" | "missions" | "crews" | "impact" | "mine" | "near";
 type Spot = { label: string; lat: number; lng: number };
-type Reward = { xp: number; title: string; line: string };
+type Payoff = {
+  xp: number;
+  title: string;
+  lines: { icon: string; text: string; color?: string }[];
+  share?: { id: number; street: string };
+  near?: { lat: number; lng: number };
+};
 
 export function Icon({ name, size = 18, className }: { name: string; size?: number; className?: string }) {
   return (
@@ -84,7 +91,7 @@ export default function App() {
   const [tab, setTab] = useState<Tab>("map");
   const [intro, setIntro] = useState(true);
   const [player, setPlayer] = useState<Player>(newPlayer());
-  const [reward, setReward] = useState<Reward | null>(null);
+  const [payoff, setPayoff] = useState<Payoff | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [spot, setSpot] = useState<Spot | null>(null);
   const [explainer, setExplainer] = useState(false);
@@ -112,16 +119,11 @@ export default function App() {
       return next;
     });
 
-  const earn = (action: XpAction, title: string, line: string) => {
-    updatePlayer((p) => award(p, action));
-    setReward({ xp: XP[action], title, line });
-    setTimeout(() => setReward((r) => (r?.title === title ? null : r)), 3200);
-  };
-
   const refresh = useCallback(async () => {
     const [list, s] = await Promise.all([api<PotholeSummary[]>("/api/potholes"), api<Stats>("/api/stats")]);
     setPotholes(list);
     setStats(s);
+    return { list, s };
   }, []);
 
   const loadDetail = useCallback(async (id: number) => {
@@ -166,7 +168,8 @@ export default function App() {
     () => (tab === "missions" ? potholes.filter((p) => needsVerification(p)) : potholes),
     [tab, potholes],
   );
-  const crewList = useMemo(() => crews(potholes), [potholes]);
+  const crewList = useMemo(() => crews(potholes, stats?.neighborhoods ?? []), [potholes, stats]);
+  const blockMap = useMemo(() => buildBlocks(potholes), [potholes]);
   const ranks = useMemo(() => priorityRanks(potholes), [potholes]);
   const myCrew = crewList.find((c) => c.name === player.neighborhood) || null;
   const checksLeft = potholes.filter((p) => needsVerification(p)).length;
@@ -207,6 +210,75 @@ export default function App() {
     const p = nextCheck(potholes, player.neighborhood, near, skip);
     if (p) open(p);
     else say("Every pothole near you is up to date. Nice work!");
+  };
+
+  /** Award XP, refresh, and show what the action moved: the block, the crew, the city. */
+  const celebrate = async (action: XpAction | null, title: string, potholeId: number) => {
+    const prevList = potholes;
+    const prevStats = stats;
+    if (action) updatePlayer((p) => award(p, action));
+    const next = await refresh().catch(() => null);
+    const list = next?.list ?? prevList;
+    const nextStats = next?.s ?? prevStats;
+    const p = list.find((x) => x.id === potholeId) || prevList.find((x) => x.id === potholeId);
+    const lines: Payoff["lines"] = [];
+    if (p) {
+      const id = blockId(p.lat, p.lng);
+      const before = buildBlocks(prevList).get(id);
+      const after = buildBlocks(list).get(id);
+      if (after) {
+        const m = BLOCK_META[after.color];
+        if (!before || before.color !== after.color)
+          lines.push({ icon: "map", color: m.hex, text: `Your block is now ${after.color === "green" || after.color === "gold" ? "green" : m.label.toLowerCase()}.` });
+        else if (after.color === "green" || after.color === "gold")
+          lines.push({ icon: "map", color: m.hex, text: "Your block is green. Keep it that way." });
+        else
+          lines.push({
+            icon: "map",
+            color: m.hex,
+            text: `Your block: ${after.open} open, ${after.needsCheck} waiting for a check, ${after.fixed} fixed. Help turn it green.`,
+          });
+      }
+      const hoodName = p.neighborhood;
+      const was = crews(prevList, prevStats?.neighborhoods ?? []);
+      const now = crews(list, nextStats?.neighborhoods ?? []);
+      const r0 = was.findIndex((c) => c.name === hoodName) + 1;
+      const r1 = now.findIndex((c) => c.name === hoodName) + 1;
+      const mine = now[r1 - 1];
+      if (mine && r1 > 0) {
+        if (r1 === 1) lines.push({ icon: "flag", text: `${hoodName} leads every crew in Corpus Christi.` });
+        else if (r0 > r1) lines.push({ icon: "flag", text: `${hoodName} just moved up to #${r1} of ${now.length} crews.` });
+        else {
+          const ahead = now[r1 - 2];
+          lines.push({
+            icon: "flag",
+            text: `${hoodName} is #${r1}. ${Math.max(1, ahead.xp - mine.xp + 1).toLocaleString()} crew XP to pass ${ahead.name}.`,
+          });
+        }
+      }
+    }
+    const fixed = nextStats?.repaired ?? 0;
+    lines.push({
+      icon: "check",
+      color: "#76F2B2",
+      text: `${fixed} pothole${fixed === 1 ? "" : "s"} confirmed fixed since launch. Next stop: a pothole-free Corpus.`,
+    });
+    setPayoff({
+      xp: action ? XP[action] : 0,
+      title,
+      lines,
+      share: p ? { id: p.id, street: p.street } : undefined,
+      near: p ? { lat: p.lat, lng: p.lng } : undefined,
+    });
+  };
+  const sharePothole = async (id: number, street: string) => {
+    const url = `${window.location.origin}/?p=${id}`;
+    const text = `Corpus Christi, who else has hit this pothole on ${street || "this street"}? Help get it fixed. Let's make Corpus the first pothole-free city in America.`;
+    if (navigator.share) await navigator.share({ title: "No More Potholes", text, url }).catch(() => {});
+    else {
+      await navigator.clipboard.writeText(`${text} ${url}`).catch(() => {});
+      say("Link copied. Paste it in your neighborhood group.");
+    }
   };
 
   const leaveIntro = () => {
@@ -321,7 +393,8 @@ export default function App() {
         <MissionCard
           crew={myCrew}
           hood={hood}
-          checksLeft={checksLeft}
+          hoodBlocks={[...blockMap.values()].filter((b) => b.neighborhood === hood)}
+          fixed={stats?.repaired ?? 0}
           onNext={() => goNextCheck()}
           onPickHood={() => setTab("crews")}
         />
@@ -391,14 +464,9 @@ export default function App() {
           onOpenExisting={open}
           onDone={async (id, withPhoto) => {
             cancelReport();
-            await refresh();
             setSelectedId(id);
+            await celebrate("report", withPhoto ? "Pothole on the map, with proof" : "Pothole on the map", id);
             setTimeout(() => autoFollow(id), 0);
-            earn(
-              "report",
-              "Pothole on the map",
-              withPhoto ? "Your photo helps the city find it fast." : "Add a photo to make it easier to verify.",
-            );
           }}
         />
       )}
@@ -417,17 +485,14 @@ export default function App() {
             setDetail(d);
             if (action === "verify" || action === "fixed")
               updatePlayer((p) => follow(markChecked(p, d.id), d));
-            if (action === "verify") {
-              const where = d.neighborhood || "Corpus Christi";
-              earn("verify", "Mission complete", `${where} is one step closer.`);
-            }
-            if (action === "fixed") earn("verify", "Repair reported", `Once ${REPAIR_THRESHOLD} neighbors agree, it turns green.`);
-            if (action === "photo") earn("photo", "Evidence added", "Photos make every report count.");
+            if (action === "verify") return celebrate("verify", "Mission complete", d.id);
+            if (action === "fixed") return celebrate("verify", `Repair reported. ${REPAIR_THRESHOLD} neighbors turn it green`, d.id);
+            if (action === "photo") return celebrate("photo", "Evidence added", d.id);
+            if (action === "repaired") return celebrate("repair", "One down, Corpus", d.id);
             if (action === "vote") {
               const r = priorityRanks(potholes.map((p) => (p.id === d.id ? { ...p, votes: d.votes } : p))).get(d.id);
-              say(r ? `Vote counted. It's now #${r} on the fix-first list.` : "Vote counted.");
+              say(r ? `Vote counted. It's #${r} on the fix-first list.` : "Vote counted.");
             }
-            if (action === "repaired") earn("repair", "Pothole eliminated", "Corpus Christi just got a little smoother.");
             await refresh();
           }}
           say={say}
@@ -467,11 +532,42 @@ export default function App() {
         />
       )}
 
-      {reward && (
-        <div className="reward" aria-live="polite">
-          <span className="kicker">{reward.title}</span>
-          <strong>+{reward.xp} XP</strong>
-          <span>{reward.line}</span>
+      {payoff && (
+        <div className="payoff-wrap" onClick={() => setPayoff(null)}>
+          <div className="payoff glass clip" role="dialog" aria-live="polite" onClick={(e) => e.stopPropagation()}>
+            <span className="kicker green">{payoff.title}</span>
+            {payoff.xp > 0 && <strong className="payoff-xp">+{payoff.xp} XP</strong>}
+            <ul>
+              {payoff.lines.map((l, i) => (
+                <li key={i} style={{ animationDelay: `${0.35 + i * 0.35}s` }}>
+                  <span className="dot" style={{ color: l.color || "var(--orange)" }}>
+                    <Icon name={l.icon} size={18} />
+                  </span>
+                  {l.text}
+                </li>
+              ))}
+            </ul>
+            <div className="payoff-actions">
+              <button
+                className="cta"
+                onClick={() => {
+                  const near = payoff.near;
+                  setPayoff(null);
+                  goNextCheck(near);
+                }}
+              >
+                Next mission <Icon name="arrow" />
+              </button>
+              {payoff.share && (
+                <button className="cta-ghost" onClick={() => payoff.share && sharePothole(payoff.share.id, payoff.share.street)}>
+                  <Icon name="share" size={18} /> Rally neighbors
+                </button>
+              )}
+              <button className="text-btn" onClick={() => setPayoff(null)}>
+                Done
+              </button>
+            </div>
+          </div>
         </div>
       )}
       {toast && <div className="toast glass">{toast}</div>}
@@ -509,8 +605,6 @@ function Landing({
     setLeaving(true);
     setTimeout(fn, 450);
   };
-  const cityCount = potholes.filter((p) => p.source === "city").length;
-  const checked = potholes.filter((p) => recentlyChecked(p) && p.status !== "repaired").length;
   return (
     <section className={`landing ${leaving ? "leaving" : ""}`}>
       <picture>
@@ -527,7 +621,8 @@ function Landing({
           <br />
           potholes<span>.</span>
         </h1>
-        <p className="promise">Report the pothole you&apos;re tired of hitting, and track it until it&apos;s fixed.</p>
+        <p className="mission-line">Let&apos;s make Corpus Christi the first pothole-free city in America.</p>
+        <p className="promise">Find the pothole you&apos;re tired of hitting. Report it, rally your neighbors, and track it until it&apos;s fixed.</p>
         <AddressSearch
           className="find-street"
           button="Find my street"
@@ -563,24 +658,28 @@ function Landing({
           </li>
         </ol>
         {stats && (
-          <button className="first151" onClick={go(onStart)}>
-            <span className="kicker purple">The First {cityCount || stats.discovered} · community pothole audit</span>
+          <button className="first151 fixed-counter" onClick={go(onStart)}>
+            <span className="counter-big">
+              <b>{stats.repaired}</b>
+              <span>
+                {stats.repaired === 0
+                  ? "potholes confirmed fixed so far. Help us get the first one."
+                  : `pothole${stats.repaired === 1 ? "" : "s"} confirmed fixed since launch`}
+              </span>
+            </span>
             <span className="audit">
               <span>
-                <b>{cityCount}</b> city work orders
+                <b>{stats.byStatus.verified + stats.byStatus.scheduled}</b> confirmed open
               </span>
               <span>
-                <b>{checked}</b> checked by residents
+                <b>{stats.needsVerification}</b> waiting for a check
               </span>
               <span>
-                <b>{stats.repaired || "–"}</b> repairs verified
+                <b>{stats.medianDaysToRepair ?? "–"}</b> median days to fix
               </span>
-            </span>
-            <span className="audit-bar">
-              <i style={{ width: `${cityCount ? Math.min(100, (checked / cityCount) * 100) : 0}%` }} />
             </span>
             <span className="audit-cta">
-              Help check them <Icon name="arrow" size={16} />
+              Turn your street green <Icon name="arrow" size={16} />
             </span>
           </button>
         )}
@@ -783,48 +882,54 @@ function Explainer({ onDone }: { onDone: (find: boolean) => void }) {
 function MissionCard({
   crew,
   hood,
-  checksLeft,
+  hoodBlocks,
+  fixed,
   onNext,
   onPickHood,
 }: {
   crew: Crew | null;
   hood: string | null;
-  checksLeft: number;
+  hoodBlocks: { color: BlockColor }[];
+  fixed: number;
   onNext: () => void;
   onPickHood: () => void;
 }) {
-  const total = crew?.total ?? 0;
-  const checked = crew?.checked ?? 0;
+  const total = hoodBlocks.length;
+  const green = Math.round(greenShare(hoodBlocks as Parameters<typeof greenShare>[0]) * total);
   const segs = Math.min(10, Math.max(total, 1));
-  const filled = total ? Math.round((checked / total) * segs) : 0;
+  const filled = total ? Math.round((green / total) * segs) : 0;
   return (
     <div className="mission-card glass clip">
-      <span className="kicker purple">Neighborhood mission</span>
+      <span className="kicker purple">{hood ? "Neighborhood mission" : "The mission"}</span>
       {hood ? (
         <>
-          <h2>Take back {hood}</h2>
+          <h2>Turn {hood} green</h2>
           <p>
             {total ? (
               <>
-                {checked} of {total} spots checked
+                {green} of {total} block{total === 1 ? "" : "s"} green
+                {crew ? <> · {crew.xp.toLocaleString()} crew XP</> : null}
               </>
             ) : (
               <>No reports here yet. Be the first scout.</>
             )}
           </p>
           {total > 0 && (
-            <div className="segs" aria-label={`${Math.round((checked / total) * 100)}% checked`}>
+            <div className="segs green-segs" aria-label={`${Math.round((green / total) * 100)}% green`}>
               {Array.from({ length: segs }, (_, i) => (
                 <i key={i} className={i < filled ? "on" : ""} />
               ))}
-              <b>{Math.round((checked / total) * 100)}%</b>
+              <b>{Math.round((green / total) * 100)}%</b>
             </div>
           )}
         </>
       ) : (
         <>
-          <h2>The First {checksLeft || 151}</h2>
-          <p>City reports waiting for a resident to check them.</p>
+          <h2>Turn your street green</h2>
+          <p>
+            <b className="green">{fixed}</b> pothole{fixed === 1 ? "" : "s"} confirmed fixed since launch. Help make
+            Corpus the first pothole-free city in America.
+          </p>
         </>
       )}
       <div className="row">
@@ -848,6 +953,13 @@ function Legend() {
         <span key={k} style={{ color: BEACON[k].hex }}>
           <Icon name={BEACON_GLYPH[k]} size={14} />
           <em>{BEACON[k].label}</em>
+        </span>
+      ))}
+      <span className="legend-sep" />
+      {(["check", "open", "green"] as BlockColor[]).map((k) => (
+        <span key={`b-${k}`} style={{ color: BLOCK_META[k].hex }}>
+          <i className="hex-swatch" style={{ background: BLOCK_META[k].hex }} />
+          <em>{k === "green" ? "Green block" : k === "open" ? "Open block" : "Unchecked block"}</em>
         </span>
       ))}
     </div>
@@ -947,9 +1059,24 @@ function Near({
 }) {
   const list = nearby(potholes, spot.lat, spot.lng);
   const open = list.filter((x) => x.p.status !== "repaired").length;
+  const block = useMemo(() => buildBlocks(potholes).get(blockId(spot.lat, spot.lng)) ?? null, [potholes, spot]);
+  const bm = block ? BLOCK_META[block.color] : null;
   return (
     <>
       <p className="sub">{spot.label}</p>
+      <div className="your-block" style={{ borderColor: bm?.hex ?? "var(--line)" }}>
+        <span className="kicker" style={{ color: bm?.hex ?? "var(--muted)" }}>
+          Your block · {block ? (block.color === "green" || block.color === "gold" ? "Green" : bm!.label) : "No reports yet"}
+        </span>
+        {block ? (
+          <p>
+            <b>{block.open}</b> open · <b>{block.needsCheck}</b> waiting for a check · <b className="green">{block.fixed}</b> fixed.{" "}
+            {block.color === "green" || block.color === "gold" ? "Keep it green." : "Help finish your block."}
+          </p>
+        ) : (
+          <p>Nothing reported on this block. If you know a pothole here, put it on the map.</p>
+        )}
+      </div>
       <p className="near-sum">
         {list.length === 0 ? (
           <>No potholes reported within about a third of a mile yet. Know one? Put it on the map and follow it until it&apos;s fixed.</>
@@ -1144,8 +1271,8 @@ function CrewsBoard({ crews, hood, onJoin }: { crews: Crew[]; hood: string | nul
   return (
     <>
       <p className="muted small">
-        Every neighborhood is a crew. Rank is the share of its potholes that are checked or fixed, so small
-        neighborhoods can win too.
+        Every neighborhood is a crew. Crews earn XP for what neighbors control: checks, new finds, photos and votes.
+        Repairs are up to the city, so they count toward the citywide goal, not the race.
       </p>
       <ol className="crew-list">
         {crews.map((c, i) => (
@@ -1154,10 +1281,10 @@ function CrewsBoard({ crews, hood, onJoin }: { crews: Crew[]; hood: string | nul
             <span className="grow">
               <strong>{c.name}</strong>
               <span className="bar">
-                <i style={{ width: `${Math.round(c.pct * 100)}%` }} />
+                <i style={{ width: `${crews[0]?.xp ? Math.round((c.xp / crews[0].xp) * 100) : 0}%` }} />
               </span>
               <small>
-                {c.total ? `${c.checked}/${c.total} checked · ${c.fixed} fixed` : "No reports yet"}
+                {c.xp ? `${c.xp.toLocaleString()} crew XP · ${c.checks} checks · ${c.finds} finds · ${c.photos} photos` : "No activity yet"}
               </small>
             </span>
             {c.name === hood ? (
@@ -1185,14 +1312,14 @@ function Impact({
   potholes: PotholeSummary[];
   onOpen: (p: PotholeSummary) => void;
 }) {
-  const fixFirst = useMemo(() => byPriority(potholes.filter(inLine)).slice(0, 10), [potholes]);
+  const fixFirst = useMemo(() => byPriority(potholes.filter((p) => inLine(p) && p.votes > 0)).slice(0, 10), [potholes]);
   const pct = stats.discovered ? (stats.repaired / stats.discovered) * 100 : 0;
   const cityAwaiting = stats.needsVerification;
   return (
     <>
       <div className="big-stat">
-        <strong>{pct.toFixed(0)}%</strong>
-        <span>of reported potholes verified fixed</span>
+        <strong>{stats.repaired}</strong>
+        <span>potholes confirmed fixed since launch · {pct.toFixed(0)}% of all reported</span>
       </div>
       <div className="tiles">
         <Tile label="Awaiting verification" value={cityAwaiting} accent="#CE8AFF" />
@@ -1214,7 +1341,8 @@ function Impact({
         />
       )}
       <p className="muted small">
-        The more neighbors vote for a pothole, the higher it climbs. Severity, photos and how long it has waited break ties.
+        {fixFirst.length ? "" : "No votes yet. Open any pothole and vote to put it on the list. "}The more neighbors vote for a
+        pothole, the higher it climbs. Severity, photos and how long it has waited break ties.
       </p>
       {stats.worstStreets.length > 0 && (
         <div className="board-list">
@@ -1572,9 +1700,13 @@ function MissionSheet({
       {!repaired && (
         <div className="priority-bar">
           <div className="priority-rank">
-            <span className="kicker">{rank ? "Fix-first list" : "Repair status"}</span>
-            <b className="display">{rank ? `#${rank}` : d.status === "scheduled" ? "Scheduled" : "–"}</b>
-            {rank ? <span className="muted small">of {inLineCount} in Corpus</span> : null}
+            <span className="kicker">Fix-first list</span>
+            <b className="display">{rank ? `#${rank}` : d.status === "scheduled" ? "Scheduled" : "Unranked"}</b>
+            {rank ? (
+              <span className="muted small">of {inLineCount} with votes</span>
+            ) : d.status !== "scheduled" ? (
+              <span className="muted small">needs a first vote</span>
+            ) : null}
           </div>
           <div className="priority-votes">
             {d.votes ? (
@@ -1582,7 +1714,7 @@ function MissionSheet({
                 <b>{d.votes}</b> neighbor{d.votes === 1 ? "" : "s"} want{d.votes === 1 ? "s" : ""} it fixed
               </span>
             ) : (
-              <span>No votes yet. Every vote moves it up.</span>
+              <span>No votes yet. Be the first; it puts this pothole on the list.</span>
             )}
             <button className={`vote-btn ${d.mine.voted ? "on" : ""}`} disabled={busy} onClick={vote}>
               <Icon name="thumb" size={16} /> {d.mine.voted ? "You voted" : "Vote to fix first"}

@@ -24,9 +24,9 @@ export function byPriority<T extends PotholeSummary>(list: T[], now = Date.now()
   return [...list].sort((a, b) => priorityScore(b, now) - priorityScore(a, now) || a.id - b.id);
 }
 
-/** Rank (1 = fix first) of every pothole still in line. */
+/** Rank (1 = fix first) of every pothole still in line that neighbors have voted for. Unvoted = unranked. */
 export function priorityRanks(list: PotholeSummary[]): Map<number, number> {
   const ranks = new Map<number, number>();
-  byPriority(list.filter(inLine)).forEach((p, i) => ranks.set(p.id, i + 1));
+  byPriority(list.filter((p) => inLine(p) && p.votes > 0)).forEach((p, i) => ranks.set(p.id, i + 1));
   return ranks;
 }

@@ -431,3 +431,29 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--purple); ou
 .vote-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 0; border-radius: 7px; padding: 9px 12px; font-weight: 800; font-size: 14px; background: var(--purple); color: var(--navy); cursor: pointer; }
 .vote-btn.on { background: transparent; color: var(--purple); border: 1.5px solid var(--purple); }
 .vote-btn:disabled { opacity: 0.6; }
+
+/* ---------- Turn your street green / payoff ---------- */
+.mission-line { font-weight: 800; font-size: 19px; color: var(--ivory); margin: 4px 0 2px; max-width: 560px; text-shadow: 0 2px 12px rgba(0,0,0,.6); }
+.fixed-counter .counter-big { display: flex; align-items: center; gap: 14px; }
+.fixed-counter .counter-big b { font-family: var(--font-display), Impact, sans-serif; font-size: 54px; line-height: 1; color: var(--green); }
+.fixed-counter .counter-big span { font-weight: 800; font-size: 15px; text-transform: uppercase; letter-spacing: .04em; color: var(--ivory); }
+.green-segs i.on { background: var(--green) !important; }
+.green-segs b { color: var(--green); }
+.your-block { border: 1.5px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 8px 0; background: rgba(255,255,255,.03); }
+.your-block p { margin: 4px 0 0; font-size: 14px; line-height: 1.45; }
+.legend-sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 4px; }
+.hex-swatch { display: inline-block; width: 12px; height: 12px; clip-path: polygon(25% 5%, 75% 5%, 100% 50%, 75% 95%, 25% 95%, 0 50%); opacity: .85; }
+.payoff-wrap { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgba(8, 12, 22, .55); backdrop-filter: blur(3px); animation: fadein .25s ease; padding: 16px; }
+.payoff { width: min(460px, 100%); padding: 22px 22px 18px; text-align: left; animation: pop .45s cubic-bezier(0.2, 1.4, 0.4, 1); }
+.payoff .kicker { font-size: 13px; }
+.payoff-xp { display: block; font-family: var(--font-display), Impact, sans-serif; font-style: italic; font-size: 72px; line-height: 1; color: var(--purple); margin: 4px 0 10px; }
+.payoff ul { list-style: none; margin: 0 0 16px; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.payoff li { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; line-height: 1.4; font-weight: 600; opacity: 0; animation: rise .4s ease forwards; }
+.payoff li .dot { flex: none; width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: rgba(255,255,255,.06); }
+.payoff-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.payoff-actions .cta { flex: 1; justify-content: center; }
+@keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
+@keyframes pop { from { opacity: 0; transform: scale(.85); } to { opacity: 1; transform: none; } }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.payoff-actions .cta { font-size: 18px; padding: 12px 16px; }
+.payoff-actions .cta-ghost { display: inline-flex; align-items: center; gap: 8px; padding: 11px 14px; font-weight: 800; font-size: 15px; }

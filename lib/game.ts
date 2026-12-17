@@ -127,6 +127,11 @@ export interface Crew {
   checked: number;
   fixed: number;
   pct: number;
+  /** Crew XP: effort residents control (checks, finds, photos, votes), never repairs. */
+  xp: number;
+  checks: number;
+  finds: number;
+  photos: number;
 }
 
 /** Fixed, or a neighbor has confirmed it within the last STALE_DAYS (a report's own creation doesn't count). */
@@ -138,18 +143,34 @@ export function recentlyChecked(p: PotholeSummary, now = Date.now()) {
 }
 
 /** Share of each neighborhood's potholes that are up to date (recently checked or fixed). */
-export function crews(potholes: PotholeSummary[]): Crew[] {
-  const by = new Map<string, Crew>(NEIGHBORHOODS.map((n) => [n.name, { name: n.name, total: 0, checked: 0, fixed: 0, pct: 0 }]));
+export function crews(
+  potholes: PotholeSummary[],
+  hoodStats: { name: string; confirmations: number }[] = [],
+): Crew[] {
+  const by = new Map<string, Crew>(
+    NEIGHBORHOODS.map((n) => [n.name, { name: n.name, total: 0, checked: 0, fixed: 0, pct: 0, xp: 0, checks: 0, finds: 0, photos: 0 }]),
+  );
   for (const p of potholes) {
     const c = by.get(p.neighborhood);
     if (!c) continue;
     c.total++;
     if (recentlyChecked(p)) c.checked++;
     if (p.status === "repaired") c.fixed++;
+    if (p.source !== "city") c.finds++;
+    c.photos += p.photoCount;
+    c.xp += p.votes * 10;
+  }
+  for (const h of hoodStats) {
+    const c = by.get(h.name);
+    if (c) c.checks = h.confirmations;
   }
   return [...by.values()]
-    .map((c) => ({ ...c, pct: c.total ? c.checked / c.total : 0 }))
-    .sort((a, b) => b.pct - a.pct || b.checked - a.checked || b.total - a.total);
+    .map((c) => ({
+      ...c,
+      pct: c.total ? c.checked / c.total : 0,
+      xp: c.xp + c.checks * XP.verify + c.finds * XP.report + c.photos * XP.photo,
+    }))
+    .sort((a, b) => b.xp - a.xp || b.pct - a.pct || b.total - a.total);
 }
 
 /** The next pothole to check: in the player's neighborhood if set, nearest to a point if given. */

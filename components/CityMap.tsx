@@ -5,7 +5,8 @@ import * as maplibregl from "maplibre-gl";
 type MlMap = maplibregl.Map;
 import "maplibre-gl/dist/maplibre-gl.css";
 import { MapboxOverlay } from "@deck.gl/mapbox";
-import { ScatterplotLayer, LineLayer, TextLayer, IconLayer } from "@deck.gl/layers";
+import { ScatterplotLayer, LineLayer, TextLayer, IconLayer, PolygonLayer } from "@deck.gl/layers";
+import { BLOCK_META, Block, buildBlocks } from "@/lib/blocks";
 import { Tile3DLayer } from "@deck.gl/geo-layers";
 import type { Layer, PickingInfo } from "@deck.gl/core";
 import { PotholeSummary } from "@/lib/types";
@@ -36,6 +37,8 @@ interface Props {
   flyTo: { lat: number; lng: number; key: number } | null;
   /** While true the landing screen covers the map; the camera waits over the bay so tiles can load. */
   intro: boolean;
+  /** Draw the "turn your street green" tiles. */
+  showBlocks?: boolean;
   onSelect: (id: number | null) => void;
   onPlace: (lat: number, lng: number) => void;
 }
@@ -182,6 +185,25 @@ export default function CityMap(props: Props) {
       return true;
     };
 
+    if (props.showBlocks !== false) {
+      const blocks = [...buildBlocks(data).values()];
+      layers.push(
+        new PolygonLayer<Block>({
+          id: "blocks",
+          data: blocks,
+          getPolygon: (b) => b.ring.map(([x, y]) => [x, y, base + 0.3]),
+          filled: true,
+          stroked: true,
+          lineWidthUnits: "pixels",
+          getLineWidth: 1.5,
+          getFillColor: (b) => [...BLOCK_META[b.color].rgb, b.color === "green" || b.color === "gold" ? 95 : 55],
+          getLineColor: (b) => [...BLOCK_META[b.color].rgb, 200],
+          parameters: noDepth,
+          pickable: false,
+        }),
+      );
+    }
+
     layers.push(
       new ScatterplotLayer<PotholeSummary>({
         id: "beacon-rings",
@@ -274,7 +296,7 @@ export default function CityMap(props: Props) {
       layers,
       getCursor: ({ isHovering }) => (propsRef.current.placing ? "crosshair" : isHovering ? "pointer" : "grab"),
     });
-  }, [props.potholes, props.selectedId, props.mode, props.draftPin, ready]);
+  }, [props.potholes, props.selectedId, props.mode, props.draftPin, props.showBlocks, ready]);
 
   return (
     <>
