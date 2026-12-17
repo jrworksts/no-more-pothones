@@ -101,9 +101,20 @@ async function osmSuggest(q: string): Promise<Suggestion[]> {
     .map((p) => ({ label: p.label, resolve: async () => p }));
 }
 
+/** OpenStreetMap lists each piece of a long road separately; show each name once. */
+function uniq(list: Suggestion[]) {
+  const seen = new Set<string>();
+  return list.filter((s) => {
+    const k = `${s.label}|${s.sub ?? ""}`.toLowerCase();
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
 export async function suggestPlaces(q: string): Promise<Suggestion[]> {
   if (q.trim().length < 3) return [];
   const g = await googleSuggest(q.trim());
-  if (g && g.length) return g;
-  return osmSuggest(q.trim());
+  if (g && g.length) return uniq(g);
+  return uniq(await osmSuggest(q.trim()));
 }
