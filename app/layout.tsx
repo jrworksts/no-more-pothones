@@ -1,20 +1,30 @@
 import type { Metadata, Viewport } from "next";
+import { Anton, Space_Grotesk } from "next/font/google";
 import "./globals.css";
 
+const display = Anton({ weight: "400", subsets: ["latin"], variable: "--font-display", display: "swap" });
+const ui = Space_Grotesk({ subsets: ["latin"], variable: "--font-ui", display: "swap" });
+
+const description =
+  "A live 3D map of Corpus Christi's potholes. Pick your neighborhood, check a pothole, earn XP, and help get the city fixed.";
+
 export const metadata: Metadata = {
+  metadataBase: new URL("https://no-more-potholes.onrender.com"),
   title: "No More Potholes · Corpus Christi",
-  description: "See it. Report it. Vote on it. Fix it. A live 3D map of every pothole in Corpus Christi, Texas.",
-  openGraph: {
-    title: "No More Potholes · Corpus Christi",
-    description: "See it. Report it. Vote on it. Fix it. Help turn the whole city green.",
-  },
+  description,
+  openGraph: { title: "No More Potholes · Corpus Christi", description, images: ["/art/og.jpg"] },
+  twitter: { card: "summary_large_image", images: ["/art/og.jpg"] },
 };
 
-export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#0f172a" };
+export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#101727" };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" className={`${display.variable} ${ui.variable}`}>
+      <head>
+        <link rel="preload" as="image" href="/art/shoreline-sunset.jpg" media="(min-aspect-ratio: 4/5)" />
+        <link rel="preload" as="image" href="/art/shoreline-sunset-portrait.jpg" media="(max-aspect-ratio: 4/5)" />
+      </head>
       <body>{children}</body>
     </html>
   );

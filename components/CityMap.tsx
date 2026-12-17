@@ -5,18 +5,25 @@ import * as maplibregl from "maplibre-gl";
 type MlMap = maplibregl.Map;
 import "maplibre-gl/dist/maplibre-gl.css";
 import { MapboxOverlay } from "@deck.gl/mapbox";
-import { ScatterplotLayer, LineLayer, TextLayer } from "@deck.gl/layers";
+import { ScatterplotLayer, LineLayer, TextLayer, IconLayer } from "@deck.gl/layers";
 import { Tile3DLayer } from "@deck.gl/geo-layers";
 import type { Layer, PickingInfo } from "@deck.gl/core";
-import { PotholeSummary, STATUS_META } from "@/lib/types";
+import { PotholeSummary } from "@/lib/types";
+import { BEACON, BeaconKind, beaconOf } from "@/lib/game";
+import { BEACON_GLYPH, beaconSvg } from "@/lib/icons";
 
 const GOOGLE_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || "";
 export const HAS_GOOGLE_3D = Boolean(GOOGLE_KEY);
 
 const STYLE = "https://tiles.openfreemap.org/styles/liberty";
-const DOWNTOWN = { center: [-97.3964, 27.7968] as [number, number], zoom: 14.6, pitch: 62, bearing: -28 };
-const GULF_START = { center: [-97.18, 27.70] as [number, number], zoom: 11.2, pitch: 72, bearing: -55 };
-const PIN_HEIGHT = 35; // metres
+// The intro looks south-west down Shoreline Boulevard, so the bay and skyline frame the shot and
+// the old Harbor Bridge (still in Google's imagery, north of downtown) stays behind the camera.
+const SHORELINE = { center: [-97.3925, 27.7905] as [number, number], zoom: 15.4, pitch: 64, bearing: 208 };
+const BAY_START = { center: [-97.355, 27.81] as [number, number], zoom: 12.6, pitch: 70, bearing: 235 };
+const PIN_HEIGHT = 32; // metres
+/** Google 3D tile detail: coarser while the camera moves, sharper once it settles. */
+const SSE_MOVING = 24;
+const sseStill = () => (window.matchMedia("(max-width: 760px)").matches ? 10 : 6);
 
 export type MapMode = "photoreal" | "map";
 
@@ -27,9 +34,18 @@ interface Props {
   placing: boolean;
   draftPin: { lat: number; lng: number } | null;
   flyTo: { lat: number; lng: number; key: number } | null;
+  /** While true the landing screen covers the map; the camera waits over the bay so tiles can load. */
+  intro: boolean;
   onSelect: (id: number | null) => void;
   onPlace: (lat: number, lng: number) => void;
 }
+
+const ICONS = Object.fromEntries(
+  (Object.keys(BEACON) as BeaconKind[]).flatMap((k) => [
+    [k, { url: beaconSvg(BEACON[k].hex, BEACON_GLYPH[k]), width: 96, height: 96, anchorY: 96, id: k }],
+    [`${k}-sel`, { url: beaconSvg(BEACON[k].hex, BEACON_GLYPH[k], true), width: 96, height: 96, anchorY: 96, id: `${k}-sel` }],
+  ]),
+);
 
 export default function CityMap(props: Props) {
   const container = useRef<HTMLDivElement>(null);
@@ -39,6 +55,8 @@ export default function CityMap(props: Props) {
   propsRef.current = props;
   const [credits, setCredits] = useState("");
   const [ready, setReady] = useState(false);
+  const tilesetRef = useRef<{ options: { maximumScreenSpaceError?: number } } | null>(null);
+  const flewIn = useRef(false);
 
   // Create the map once, with a fly-in from the Gulf over the bay to downtown.
   useEffect(() => {
@@ -47,7 +65,7 @@ export default function CityMap(props: Props) {
     const map = new maplibregl.Map({
       container: container.current,
       style: STYLE,
-      ...GULF_START,
+      ...(props.intro ? BAY_START : SHORELINE),
       maxPitch: 80,
       attributionControl: { compact: true },
       maxBounds: [
@@ -56,11 +74,16 @@ export default function CityMap(props: Props) {
       ],
     });
     mapRef.current = map;
-    map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "bottom-right");
+    map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "top-right");
     map.addControl(
       new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: false }),
-      "bottom-right",
+      "top-right",
     );
+    const setSse = (v: number) => {
+      if (tilesetRef.current) tilesetRef.current.options.maximumScreenSpaceError = v;
+    };
+    map.on("movestart", () => setSse(SSE_MOVING));
+    map.on("moveend", () => setSse(sseStill()));
 
     const overlay = new MapboxOverlay({ interleaved: false, layers: [] });
     overlayRef.current = overlay;
@@ -69,12 +92,6 @@ export default function CityMap(props: Props) {
     map.on("load", () => {
       add3dBuildings(map);
       setReady(true);
-      const params = new URLSearchParams(window.location.search);
-      if (!params.get("p") && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        map.flyTo({ ...DOWNTOWN, duration: 7000, curve: 1.2, essential: true });
-      } else if (!params.get("p")) {
-        map.jumpTo(DOWNTOWN);
-      }
     });
 
     // Clicks on empty map: place a pin while reporting, otherwise clear selection.
@@ -92,6 +109,16 @@ export default function CityMap(props: Props) {
       overlayRef.current = null;
     };
   }, []);
+
+  // When the landing screen is dismissed, sweep in from the bay to Shoreline (unless a deep link takes over).
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready || props.intro || flewIn.current) return;
+    flewIn.current = true;
+    if (new URLSearchParams(window.location.search).get("p") || props.flyTo) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) map.jumpTo(SHORELINE);
+    else map.flyTo({ ...SHORELINE, duration: 5200, curve: 1.1, essential: true });
+  }, [props.intro, ready, props.flyTo]);
 
   // Fly to a requested place (search result, deep link, new report).
   useEffect(() => {
@@ -122,8 +149,12 @@ export default function CityMap(props: Props) {
         new Tile3DLayer({
           id: "google-3d",
           data: "https://tile.googleapis.com/v1/3dtiles/root.json",
-          loadOptions: { fetch: { headers: { "X-GOOG-API-KEY": GOOGLE_KEY } } },
+          loadOptions: {
+            fetch: { headers: { "X-GOOG-API-KEY": GOOGLE_KEY } },
+            tileset: { maximumScreenSpaceError: sseStill() },
+          },
           onTilesetLoad: (tileset) => {
+            tilesetRef.current = tileset as unknown as { options: { maximumScreenSpaceError?: number } };
             tileset.options.onTraversalComplete = (selected) => {
               const set = new Set<string>();
               selected.forEach((t) => {
@@ -143,52 +174,66 @@ export default function CityMap(props: Props) {
 
     const data = props.potholes;
     const sel = props.selectedId;
-    const color = (p: PotholeSummary, a = 255) => [...STATUS_META[p.status].color, a] as [number, number, number, number];
+    const rgba = (p: PotholeSummary, a: number) => [...BEACON[beaconOf(p)].rgb, a] as [number, number, number, number];
     const noDepth = { depthCompare: "always" as const, depthWriteEnabled: false };
     const base = photoreal ? -20 : 0; // Google tiles sit on the ellipsoid; the bay is ~-25 m here.
+    const onClick = (info: PickingInfo<PotholeSummary>) => {
+      if (info.object && !propsRef.current.placing) propsRef.current.onSelect(info.object.id);
+      return true;
+    };
 
     layers.push(
+      new ScatterplotLayer<PotholeSummary>({
+        id: "beacon-rings",
+        data,
+        stroked: true,
+        filled: true,
+        radiusUnits: "meters",
+        lineWidthUnits: "pixels",
+        getPosition: (p) => [p.lng, p.lat, base + 0.5],
+        getRadius: (p) => (p.id === sel ? 11 : 7),
+        getFillColor: (p) => rgba(p, 50),
+        getLineColor: (p) => rgba(p, 230),
+        getLineWidth: (p) => (p.id === sel ? 3 : 2),
+        radiusMinPixels: 4,
+        parameters: noDepth,
+        updateTriggers: { getRadius: sel, getLineWidth: sel },
+      }),
       new LineLayer<PotholeSummary>({
-        id: "pin-stalks",
+        id: "beacon-stems",
         data,
         getSourcePosition: (p) => [p.lng, p.lat, base],
         getTargetPosition: (p) => [p.lng, p.lat, base + PIN_HEIGHT],
-        getColor: (p) => color(p, 200),
-        getWidth: (p) => (p.id === sel ? 4 : 2),
+        getColor: (p) => rgba(p, p.id === sel ? 255 : 190),
+        getWidth: (p) => (p.id === sel ? 3 : 1.6),
         parameters: noDepth,
-        updateTriggers: { getWidth: sel },
+        updateTriggers: { getWidth: sel, getColor: sel },
       }),
-      new ScatterplotLayer<PotholeSummary>({
-        id: "pin-heads",
+      new IconLayer<PotholeSummary>({
+        id: "beacon-heads",
         data,
         pickable: true,
         billboard: true,
-        stroked: true,
-        radiusUnits: "pixels",
-        lineWidthUnits: "pixels",
+        sizeUnits: "pixels",
         getPosition: (p) => [p.lng, p.lat, base + PIN_HEIGHT],
-        getRadius: (p) => (p.id === sel ? 15 : 7 + p.severity * 0.6 + Math.min(p.votes, 50) * 0.08),
-        getFillColor: (p) => color(p),
-        getLineColor: (p) => (p.id === sel ? [255, 255, 255, 255] : [15, 23, 42, 220]),
-        getLineWidth: (p) => (p.id === sel ? 3 : 1.5),
+        getIcon: (p) => ICONS[p.id === sel ? `${beaconOf(p)}-sel` : beaconOf(p)],
+        getSize: (p) => (p.id === sel ? 46 : 26 + Math.min(p.votes, 30) * 0.3),
         parameters: noDepth,
-        onClick: (info: PickingInfo<PotholeSummary>) => {
-          if (info.object && !propsRef.current.placing) propsRef.current.onSelect(info.object.id);
-          return true;
-        },
-        updateTriggers: { getRadius: sel, getLineColor: sel, getLineWidth: sel },
-        transitions: { getRadius: 250 },
+        onClick,
+        updateTriggers: { getIcon: sel, getSize: sel },
+        transitions: { getSize: 200 },
       }),
       new TextLayer<PotholeSummary>({
-        id: "pin-labels",
-        data: data.filter((p) => p.id === sel || p.votes >= 10),
+        id: "beacon-labels",
+        data: data.filter((p) => p.id === sel),
         getPosition: (p) => [p.lng, p.lat, base + PIN_HEIGHT],
-        getText: (p) => p.nickname || `#${p.id}`,
-        getPixelOffset: [0, -24],
+        getText: (p) => (p.street || p.nickname || `#${p.id}`).toUpperCase(),
+        getPixelOffset: [0, -58],
         getSize: 13,
-        getColor: [255, 255, 255, 255],
-        outlineWidth: 3,
-        outlineColor: [15, 23, 42, 255],
+        getColor: [255, 245, 223, 255],
+        outlineWidth: 4,
+        outlineColor: [16, 23, 39, 255],
+        fontFamily: "Space Grotesk, system-ui, sans-serif",
         fontSettings: { sdf: true },
         fontWeight: 700,
         characterSet: "auto",
@@ -218,7 +263,7 @@ export default function CityMap(props: Props) {
           getPosition: () => [d.lng, d.lat, base + PIN_HEIGHT],
           getRadius: 13,
           getFillColor: [255, 255, 255, 255],
-          getLineColor: [239, 68, 68, 255],
+          getLineColor: [255, 120, 0, 255],
           getLineWidth: 4,
           parameters: noDepth,
         }),

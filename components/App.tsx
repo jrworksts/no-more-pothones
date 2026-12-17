@@ -4,26 +4,61 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CITY_311_URL,
+  NEIGHBORHOODS,
   PhotoKind,
   PotholeDetail,
   PotholeSummary,
-  STALE_DAYS,
-  STATUSES,
-  STATUS_META,
+  REPAIR_THRESHOLD,
   Stats,
   TICKET_LABEL,
+  VERIFY_THRESHOLD,
   needsVerification,
 } from "@/lib/types";
 import { api, daysSince, Place, searchPlaces, shrinkPhoto, streetAt } from "@/lib/client";
+import {
+  BEACON,
+  BeaconKind,
+  Crew,
+  Player,
+  XP,
+  XpAction,
+  award,
+  beaconOf,
+  crews,
+  loadPlayer,
+  markChecked,
+  nextCheck,
+  rankOf,
+  savePlayer,
+  streak,
+} from "@/lib/game";
+import { BEACON_GLYPH, GLYPH } from "@/lib/icons";
 import type { MapMode } from "./CityMap";
 
-const CityMap = dynamic(() => import("./CityMap"), {
-  ssr: false,
-  loading: () => <div className="map loading">Loading Corpus Christi…</div>,
-});
+const CityMap = dynamic(() => import("./CityMap"), { ssr: false, loading: () => <div className="map" /> });
 const HAS_GOOGLE_3D = Boolean(process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY);
 
 type Draft = { lat: number; lng: number; street: string };
+type Tab = "map" | "missions" | "crews" | "impact";
+type Reward = { xp: number; title: string; line: string };
+
+export function Icon({ name, size = 18, className }: { name: string; size?: number; className?: string }) {
+  return (
+    <svg
+      className={className}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2.2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+      dangerouslySetInnerHTML={{ __html: GLYPH[name] }}
+    />
+  );
+}
 
 export default function App() {
   const [potholes, setPotholes] = useState<PotholeSummary[]>([]);
@@ -35,14 +70,39 @@ export default function App() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [flyTo, setFlyTo] = useState<{ lat: number; lng: number; key: number } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const [boardOpen, setBoardOpen] = useState(true);
-  const [celebrate, setCelebrate] = useState(false);
-  const [missions, setMissions] = useState(false);
+  const [tab, setTab] = useState<Tab>("map");
+  const [intro, setIntro] = useState(true);
+  const [player, setPlayer] = useState<Player>({ xp: 0, checked: [], neighborhood: null, days: [], actions: 0 });
+  const [reward, setReward] = useState<Reward | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
 
   const fly = (lat: number, lng: number) => setFlyTo({ lat, lng, key: Date.now() });
   const say = (msg: string) => {
     setToast(msg);
     setTimeout(() => setToast((t) => (t === msg ? null : t)), 4000);
+  };
+
+  useEffect(() => {
+    setPlayer(loadPlayer());
+    const deep = Number(new URLSearchParams(window.location.search).get("p")) > 0;
+    let seen = false;
+    try {
+      seen = sessionStorage.getItem("nmp_intro") === "1";
+    } catch {}
+    if (deep || seen) setIntro(false);
+  }, []);
+
+  const updatePlayer = (fn: (p: Player) => Player) =>
+    setPlayer((p) => {
+      const next = fn(p);
+      savePlayer(next);
+      return next;
+    });
+
+  const earn = (action: XpAction, title: string, line: string) => {
+    updatePlayer((p) => award(p, action));
+    setReward({ xp: XP[action], title, line });
+    setTimeout(() => setReward((r) => (r?.title === title ? null : r)), 3200);
   };
 
   const refresh = useCallback(async () => {
@@ -57,11 +117,6 @@ export default function App() {
     } catch {
       setDetail(null);
     }
-  }, []);
-
-  // Start with the scoreboard folded on phones so the map is visible.
-  useEffect(() => {
-    if (window.matchMedia("(max-width: 760px)").matches) setBoardOpen(false);
   }, []);
 
   useEffect(() => {
@@ -94,10 +149,38 @@ export default function App() {
     else setDetail(null);
   }, [selectedId, loadDetail]);
 
-  const shown = useMemo(() => (missions ? potholes.filter((p) => needsVerification(p)) : potholes), [missions, potholes]);
+  const shown = useMemo(
+    () => (tab === "missions" ? potholes.filter((p) => needsVerification(p)) : potholes),
+    [tab, potholes],
+  );
+  const crewList = useMemo(() => crews(potholes), [potholes]);
+  const myCrew = crewList.find((c) => c.name === player.neighborhood) || null;
+  const checksLeft = potholes.filter((p) => needsVerification(p)).length;
+
+  const open = (p: PotholeSummary) => {
+    setReporting(false);
+    setDraft(null);
+    setSelectedId(p.id);
+    fly(p.lat, p.lng);
+  };
+  const goNextCheck = (near?: { lat: number; lng: number }) => {
+    const skip = selectedId ? [...player.checked, selectedId] : player.checked;
+    const p = nextCheck(potholes, player.neighborhood, near, skip);
+    if (p) open(p);
+    else say("Every pothole near you is up to date. Nice work!");
+  };
+
+  const leaveIntro = () => {
+    setIntro(false);
+    try {
+      sessionStorage.setItem("nmp_intro", "1");
+    } catch {}
+  };
 
   const startReport = () => {
+    leaveIntro();
     setSelectedId(null);
+    setTab("map");
     setReporting(true);
     setDraft(null);
   };
@@ -111,13 +194,12 @@ export default function App() {
     setDraft((d) => (d && d.lat === lat && d.lng === lng ? { ...d, street } : d));
   };
 
-  const onRepairedNow = () => {
-    setCelebrate(true);
-    setTimeout(() => setCelebrate(false), 3500);
-  };
+  const hood = player.neighborhood;
+  const rank = rankOf(player.xp);
+  const days = streak(player);
 
   return (
-    <div className="app">
+    <div className={`app ${intro ? "in-intro" : ""}`}>
       <CityMap
         potholes={shown}
         selectedId={selectedId}
@@ -125,73 +207,112 @@ export default function App() {
         placing={reporting}
         draftPin={draft}
         flyTo={flyTo}
+        intro={intro}
         onSelect={(id) => !reporting && setSelectedId(id)}
         onPlace={place}
       />
+      <div className="grade" aria-hidden />
 
-      <header className="topbar">
-        <div className="brand">
-          <div className="logo" aria-hidden>
-            ⛔
-          </div>
-          <div>
-            <h1>No More Potholes</h1>
-            <p>Corpus Christi · See it. Report it. Vote on it. Fix it.</p>
-          </div>
-        </div>
-        <SearchBox onPick={(p) => fly(p.lat, p.lng)} />
-        <div className="top-actions">
-          {HAS_GOOGLE_3D && (
-            <button className="ghost" onClick={() => setMode(mode === "photoreal" ? "map" : "photoreal")}>
-              {mode === "photoreal" ? "Map view" : "3D city view"}
+      {/* ---------- HUD ---------- */}
+      <header className="hud-top">
+        <button className="emblem glass" onClick={() => setTab("map")} aria-label="No More Potholes home">
+          <Slashes />
+          <span>
+            <strong>No More Potholes</strong>
+            <small>Corpus Christi, TX</small>
+          </span>
+        </button>
+
+        <nav className="tabs glass" aria-label="Sections">
+          {(
+            [
+              ["map", "Map"],
+              ["missions", "Missions"],
+              ["crews", "Crews"],
+              ["impact", "Impact"],
+            ] as [Tab, string][]
+          ).map(([k, label]) => (
+            <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(tab === k && k !== "map" ? "map" : k)}>
+              {label}
+              {k === "missions" && checksLeft > 0 && <em>{checksLeft}</em>}
             </button>
-          )}
-          <button className="primary" onClick={reporting ? cancelReport : startReport}>
-            {reporting ? "Cancel" : "+ Report a pothole"}
+          ))}
+        </nav>
+
+        <div className="hud-right">
+          <button className="glass icon-btn" onClick={() => setSearchOpen(!searchOpen)} aria-label="Search an address">
+            <Icon name={searchOpen ? "close" : "search"} />
           </button>
+          {days > 0 && (
+            <div className="glass streak" title="Days in a row you've helped">
+              <Icon name="flame" size={16} /> {days}<span className="label"> day streak</span>
+            </div>
+          )}
+          <div className="glass player" title={`${player.xp} XP · ${rank.toNext} XP to ${rank.next ?? "max"}`}>
+            <span className="lvl">{rank.level}</span>
+            <span className="who">
+              <strong>{rank.name}</strong>
+              <span className="xpbar">
+                <i style={{ width: `${Math.round(rank.progress * 100)}%` }} />
+              </span>
+            </span>
+          </div>
         </div>
       </header>
 
-      {stats && (
-        <Scoreboard
-          stats={stats}
-          open={boardOpen}
-          onToggle={() => setBoardOpen(!boardOpen)}
+      {searchOpen && (
+        <SearchBox
           onPick={(p) => {
-            setSelectedId(p.id);
             fly(p.lat, p.lng);
+            setSearchOpen(false);
           }}
         />
       )}
 
-      <div className="legend">
-        <button
-          className={`mission-toggle ${missions ? "on" : ""}`}
-          onClick={() => setMissions(!missions)}
-          aria-pressed={missions}
-          title={`Potholes that are new or haven't been confirmed in ${STALE_DAYS} days`}
-        >
-          🔎 Needs a check{stats ? ` (${stats.needsVerification})` : ""}
+      {HAS_GOOGLE_3D && !intro && (
+        <button className="glass view-toggle" onClick={() => setMode(mode === "photoreal" ? "map" : "photoreal")}>
+          {mode === "photoreal" ? "Street map" : "3D city"}
         </button>
-        {STATUSES.map((s) => (
-          <span key={s}>
-            <i style={{ background: STATUS_META[s].hex }} />
-            {STATUS_META[s].label}
-          </span>
-        ))}
-      </div>
+      )}
 
-      {missions && !reporting && !selectedId && (
-        <div className="hint">
-          {shown.length
-            ? `${shown.length} pothole${shown.length === 1 ? "" : "s"} need a fresh look. If you pass one safely, tap it and confirm.`
-            : "Nothing needs checking right now. Nice work, Corpus Christi!"}
-        </div>
+      {!reporting && !selectedId && tab === "map" && (
+        <MissionCard
+          crew={myCrew}
+          hood={hood}
+          checksLeft={checksLeft}
+          onNext={() => goNextCheck()}
+          onPickHood={() => setTab("crews")}
+        />
+      )}
+
+      {!selectedId && !reporting && (
+        <button className="report-btn" onClick={startReport}>
+          <Icon name="plus" size={22} /> Report pothole
+        </button>
+      )}
+
+      {tab === "map" && !selectedId && !reporting && <Legend />}
+
+      {tab !== "map" && !selectedId && !reporting && (
+        <Drawer
+          tab={tab}
+          onClose={() => setTab("map")}
+          potholes={potholes}
+          stats={stats}
+          crews={crewList}
+          hood={hood}
+          player={player}
+          onOpen={open}
+          onJoin={(name) => {
+            updatePlayer((p) => ({ ...p, neighborhood: name }));
+            say(`You're repping ${name}. Let's take it back.`);
+          }}
+        />
       )}
 
       {reporting && !draft && (
-        <div className="hint">
-          Tap the exact spot of the pothole on the map
+        <div className="hint glass">
+          <Icon name="pin" /> Tap the exact spot of the pothole
           <button
             className="link"
             onClick={() =>
@@ -207,6 +328,9 @@ export default function App() {
           >
             or use my location
           </button>
+          <button className="link" onClick={cancelReport}>
+            Cancel
+          </button>
         </div>
       )}
 
@@ -214,46 +338,233 @@ export default function App() {
         <ReportForm
           draft={draft}
           onCancel={cancelReport}
-          onOpenExisting={(p) => {
-            cancelReport();
-            setSelectedId(p.id);
-            fly(p.lat, p.lng);
-          }}
-          onDone={async (id) => {
+          onOpenExisting={open}
+          onDone={async (id, withPhoto) => {
             cancelReport();
             await refresh();
             setSelectedId(id);
-            say("Thanks! Your pothole is on the map.");
+            earn(
+              "report",
+              "Pothole on the map",
+              withPhoto ? "Your photo helps the city find it fast." : "Add a photo to make it easier to verify.",
+            );
           }}
         />
       )}
 
       {!reporting && selectedId && (
-        <PotholePanel
+        <MissionSheet
           detail={detail}
+          hood={hood}
           onClose={() => setSelectedId(null)}
-          onChanged={async (d, becameRepaired) => {
+          onNext={() => (detail ? goNextCheck({ lat: detail.lat, lng: detail.lng }) : goNextCheck())}
+          onChanged={async (d, action) => {
             setDetail(d);
-            if (becameRepaired) onRepairedNow();
+            if (action === "verify" || action === "fixed") updatePlayer((p) => markChecked(p, d.id));
+            if (action === "verify") {
+              const where = d.neighborhood || "Corpus Christi";
+              earn("verify", "Mission complete", `${where} is one step closer.`);
+            }
+            if (action === "fixed") earn("verify", "Repair reported", `Once ${REPAIR_THRESHOLD} neighbors agree, it turns green.`);
+            if (action === "photo") earn("photo", "Evidence added", "Photos make every report count.");
+            if (action === "repaired") earn("repair", "Pothole eliminated", "Corpus Christi just got a little smoother.");
             await refresh();
           }}
           say={say}
         />
       )}
 
-      {celebrate && (
-        <div className="celebrate" aria-live="polite">
-          <div className="burst">🟢</div>
-          <strong>Pothole eliminated!</strong>
-          <span>Corpus Christi just got a little smoother.</span>
+      {intro && (
+        <Landing
+          stats={stats}
+          checksLeft={checksLeft}
+          hood={hood}
+          onHood={(name) => updatePlayer((p) => ({ ...p, neighborhood: name }))}
+          onStart={() => {
+            leaveIntro();
+            goNextCheck();
+          }}
+          onExplore={leaveIntro}
+          onReport={startReport}
+        />
+      )}
+
+      {reward && (
+        <div className="reward" aria-live="polite">
+          <span className="kicker">{reward.title}</span>
+          <strong>+{reward.xp} XP</strong>
+          <span>{reward.line}</span>
         </div>
       )}
-      {toast && <div className="toast">{toast}</div>}
+      {toast && <div className="toast glass">{toast}</div>}
     </div>
   );
 }
 
 /* ---------------------------------------------------------------- */
+
+function Slashes() {
+  return (
+    <svg className="slashes" width="34" height="22" viewBox="0 0 34 22" aria-hidden>
+      <path d="M7 0h7L7 22H0zM17 0h7l-7 22h-7zM27 0h7l-7 22h-7z" fill="#FF7800" />
+    </svg>
+  );
+}
+
+function Landing({
+  stats,
+  checksLeft,
+  hood,
+  onHood,
+  onStart,
+  onExplore,
+  onReport,
+}: {
+  stats: Stats | null;
+  checksLeft: number;
+  hood: string | null;
+  onHood: (n: string) => void;
+  onStart: () => void;
+  onExplore: () => void;
+  onReport: () => void;
+}) {
+  const [leaving, setLeaving] = useState(false);
+  const go = (fn: () => void) => () => {
+    setLeaving(true);
+    setTimeout(fn, 450);
+  };
+  return (
+    <section className={`landing ${leaving ? "leaving" : ""}`}>
+      <picture>
+        <source media="(max-aspect-ratio: 4/5)" srcSet="/art/shoreline-sunset-portrait.jpg" />
+        <img src="/art/shoreline-sunset.jpg" alt="" className="landing-art" />
+      </picture>
+      <div className="landing-shade" />
+      <div className="landing-copy">
+        <div className="place">
+          <Slashes /> Corpus Christi / Texas
+        </div>
+        <h1>
+          No more
+          <br />
+          potholes<span>.</span>
+        </h1>
+        <p className="mission-line">
+          {stats ? (
+            checksLeft > 0 ? (
+              <>
+                <b>{checksLeft}</b> city pothole reports need a second look. Your neighborhood needs you.
+              </>
+            ) : (
+              <>Every report is up to date. Spot a new one? Put it on the map.</>
+            )
+          ) : (
+            <>Loading the city…</>
+          )}
+        </p>
+        <label className="hood-pick">
+          <span>Rep your neighborhood</span>
+          <select value={hood || ""} onChange={(e) => onHood(e.target.value)}>
+            <option value="" disabled>
+              Pick one
+            </option>
+            {NEIGHBORHOODS.map((n) => (
+              <option key={n.name}>{n.name}</option>
+            ))}
+          </select>
+        </label>
+        <div className="landing-actions">
+          <button className="cta" onClick={go(onStart)} disabled={!stats}>
+            Start a check <Icon name="arrowUpRight" size={24} />
+          </button>
+          <button className="cta-ghost" onClick={go(onExplore)}>
+            Explore the city
+          </button>
+          <button className="text-btn" onClick={go(onReport)}>
+            <Icon name="pin" /> Report a pothole
+          </button>
+        </div>
+        <p className="safety">
+          <Icon name="shield" size={15} /> Check from a safe spot. Never use your phone while driving.
+        </p>
+      </div>
+    </section>
+  );
+}
+
+function MissionCard({
+  crew,
+  hood,
+  checksLeft,
+  onNext,
+  onPickHood,
+}: {
+  crew: Crew | null;
+  hood: string | null;
+  checksLeft: number;
+  onNext: () => void;
+  onPickHood: () => void;
+}) {
+  const total = crew?.total ?? 0;
+  const checked = crew?.checked ?? 0;
+  const segs = Math.min(10, Math.max(total, 1));
+  const filled = total ? Math.round((checked / total) * segs) : 0;
+  return (
+    <div className="mission-card glass clip">
+      <span className="kicker purple">Neighborhood mission</span>
+      {hood ? (
+        <>
+          <h2>Take back {hood}</h2>
+          <p>
+            {total ? (
+              <>
+                {checked} of {total} spots checked
+              </>
+            ) : (
+              <>No reports here yet. Be the first scout.</>
+            )}
+          </p>
+          {total > 0 && (
+            <div className="segs" aria-label={`${Math.round((checked / total) * 100)}% checked`}>
+              {Array.from({ length: segs }, (_, i) => (
+                <i key={i} className={i < filled ? "on" : ""} />
+              ))}
+              <b>{Math.round((checked / total) * 100)}%</b>
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          <h2>The First {checksLeft || 151}</h2>
+          <p>City reports waiting for a resident to check them.</p>
+        </>
+      )}
+      <div className="row">
+        <button className="cta small" onClick={onNext}>
+          Next check <Icon name="arrow" />
+        </button>
+        {!hood && (
+          <button className="text-btn" onClick={onPickHood}>
+            Pick your crew
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Legend() {
+  return (
+    <div className="legend glass">
+      {(Object.keys(BEACON) as BeaconKind[]).map((k) => (
+        <span key={k} style={{ color: BEACON[k].hex }}>
+          <Icon name={BEACON_GLYPH[k]} size={14} />
+          <em>{BEACON[k].label}</em>
+        </span>
+      ))}
+    </div>
+  );
+}
 
 function SearchBox({ onPick }: { onPick: (p: Place) => void }) {
   const [q, setQ] = useState("");
@@ -267,14 +578,16 @@ function SearchBox({ onPick }: { onPick: (p: Place) => void }) {
     setBusy(false);
   };
   return (
-    <form className="search" onSubmit={submit}>
+    <form className="search glass" onSubmit={submit}>
+      <Icon name="search" />
       <input
+        autoFocus
         value={q}
         onChange={(e) => {
           setQ(e.target.value);
           setResults(null);
         }}
-        placeholder="Search an address or street…"
+        placeholder="Search an address or street"
         aria-label="Search an address or street"
       />
       {busy && <span className="spinner" />}
@@ -283,13 +596,7 @@ function SearchBox({ onPick }: { onPick: (p: Place) => void }) {
           {results.length === 0 && <li className="muted">No matches in Corpus Christi</li>}
           {results.map((r) => (
             <li key={r.label + r.lat}>
-              <button
-                type="button"
-                onClick={() => {
-                  onPick(r);
-                  setResults(null);
-                }}
-              >
+              <button type="button" onClick={() => onPick(r)}>
                 {r.label}
               </button>
             </li>
@@ -300,90 +607,172 @@ function SearchBox({ onPick }: { onPick: (p: Place) => void }) {
   );
 }
 
-function Scoreboard({
+/* ---------------------------------------------------------------- */
+
+function Drawer({
+  tab,
+  onClose,
+  potholes,
   stats,
-  open,
-  onToggle,
-  onPick,
+  crews,
+  hood,
+  player,
+  onOpen,
+  onJoin,
 }: {
-  stats: Stats;
-  open: boolean;
-  onToggle: () => void;
-  onPick: (p: PotholeSummary) => void;
+  tab: Tab;
+  onClose: () => void;
+  potholes: PotholeSummary[];
+  stats: Stats | null;
+  crews: Crew[];
+  hood: string | null;
+  player: Player;
+  onOpen: (p: PotholeSummary) => void;
+  onJoin: (name: string) => void;
 }) {
-  const pct = stats.discovered ? (stats.repaired / stats.discovered) * 100 : 0;
+  const titles: Record<Tab, string> = { map: "", missions: "Missions", crews: "Street Wars", impact: "Impact" };
   return (
-    <aside className={`board ${open ? "" : "collapsed"}`}>
-      <button className="board-head" onClick={onToggle} aria-expanded={open}>
-        <span>Citywide scoreboard</span>
-        <span>{open ? "−" : "+"}</span>
-      </button>
-      <div className="progress" title="Share of potholes reported here that are confirmed fixed">
-        <div style={{ width: `${pct}%` }} />
-        <span>{pct.toFixed(0)}% of reported potholes fixed</span>
+    <aside className="drawer glass clip">
+      <div className="sheet-head">
+        <h2>{titles[tab]}</h2>
+        <button className="icon-btn plain" onClick={onClose} aria-label="Close">
+          <Icon name="close" />
+        </button>
       </div>
-      {open && (
-        <>
-          <div className="tiles">
-            <Tile label="Reported" value={stats.discovered} />
-            <Tile label="Fixed" value={stats.repaired} accent="#22c55e" />
-            <Tile label="Still open" value={stats.active} accent="#ef4444" />
-            <Tile label="City has it" value={stats.filed} />
-            <Tile label="Need a check" value={stats.needsVerification} accent="#f97316" />
-            <Tile
-              label="Median days to fix"
-              value={stats.medianDaysToRepair === null ? "–" : stats.medianDaysToRepair}
-            />
-          </div>
-          {stats.discovered === 0 ? (
-            <p className="muted small">No potholes on the map yet. Be the first to report one.</p>
-          ) : (
-            <>
-              {stats.neighborhoods.length > 0 && (
-                <div className="board-list">
-                  <h3>Take back your neighborhood</h3>
-                  <ol>
-                    {stats.neighborhoods.slice(0, 6).map((n, i) => (
-                      <li key={n.name}>
-                        <span>
-                          {i + 1}. {n.name}
-                        </span>
-                        <span className="muted">
-                          {n.repaired}/{n.reported} fixed · {n.confirmations} check{n.confirmations === 1 ? "" : "s"}
-                        </span>
-                      </li>
-                    ))}
-                  </ol>
-                </div>
-              )}
-              <BoardList title="Most wanted" items={stats.mostWanted} onPick={onPick} right={(p) => `${p.votes} votes`} />
-              <BoardList
-                title="Oldest unresolved"
-                items={stats.oldest}
-                onPick={onPick}
-                right={(p) => `${daysSince(p.createdAt)} days`}
-              />
-              {stats.worstStreets.length > 0 && (
-                <div className="board-list">
-                  <h3>Worst streets</h3>
-                  <ol>
-                    {stats.worstStreets.map((s) => (
-                      <li key={s.street}>
-                        <span>{s.street}</span>
-                        <span className="muted">{s.count}</span>
-                      </li>
-                    ))}
-                  </ol>
-                </div>
-              )}
-            </>
-          )}
-          <p className="muted small fine">
-            {stats.votes} votes · {stats.photos} photos · {stats.contributors} neighbors helping
-          </p>
-        </>
-      )}
+      {tab === "missions" && <MissionsList potholes={potholes} hood={hood} onOpen={onOpen} />}
+      {tab === "crews" && <CrewsBoard crews={crews} hood={hood} onJoin={onJoin} />}
+      {tab === "impact" && stats && <Impact stats={stats} player={player} onOpen={onOpen} />}
     </aside>
+  );
+}
+
+function MissionsList({
+  potholes,
+  hood,
+  onOpen,
+}: {
+  potholes: PotholeSummary[];
+  hood: string | null;
+  onOpen: (p: PotholeSummary) => void;
+}) {
+  const [all, setAll] = useState(!hood);
+  const list = potholes
+    .filter((p) => needsVerification(p) && (all || !hood || p.neighborhood === hood))
+    .sort((a, b) => b.votes - a.votes || a.id - b.id);
+  return (
+    <>
+      <p className="muted small">
+        Each one is a city work order or neighbor report nobody has confirmed lately. Pass by safely, then answer one
+        question: is it still there? <b className="purple">+{XP.verify} XP</b> each.
+      </p>
+      {hood && (
+        <div className="seg-toggle">
+          <button className={!all ? "on" : ""} onClick={() => setAll(false)}>
+            {hood}
+          </button>
+          <button className={all ? "on" : ""} onClick={() => setAll(true)}>
+            All of Corpus
+          </button>
+        </div>
+      )}
+      <ol className="mission-list">
+        {list.slice(0, 80).map((p) => (
+          <li key={p.id}>
+            <button onClick={() => onOpen(p)}>
+              <span className="beacon-dot" style={{ color: BEACON.check.hex }}>
+                <Icon name="eye" size={15} />
+              </span>
+              <span className="grow">
+                <strong>{p.street || potholeName(p)}</strong>
+                <small>
+                  {p.neighborhood} · {p.source === "city" ? "City work order" : `Reported ${daysSince(p.createdAt)}d ago`}
+                </small>
+              </span>
+              <span className="xp">+{XP.verify}</span>
+            </button>
+          </li>
+        ))}
+        {!list.length && <li className="muted small">Nothing to check here. Try All of Corpus.</li>}
+      </ol>
+    </>
+  );
+}
+
+function CrewsBoard({ crews, hood, onJoin }: { crews: Crew[]; hood: string | null; onJoin: (n: string) => void }) {
+  return (
+    <>
+      <p className="muted small">
+        Every neighborhood is a crew. Rank is the share of its potholes that are checked or fixed, so small
+        neighborhoods can win too.
+      </p>
+      <ol className="crew-list">
+        {crews.map((c, i) => (
+          <li key={c.name} className={c.name === hood ? "mine" : ""}>
+            <span className="pos">{i + 1}</span>
+            <span className="grow">
+              <strong>{c.name}</strong>
+              <span className="bar">
+                <i style={{ width: `${Math.round(c.pct * 100)}%` }} />
+              </span>
+              <small>
+                {c.total ? `${c.checked}/${c.total} checked · ${c.fixed} fixed` : "No reports yet"}
+              </small>
+            </span>
+            {c.name === hood ? (
+              <span className="tag">Your crew</span>
+            ) : (
+              <button className="text-btn" onClick={() => onJoin(c.name)}>
+                Join
+              </button>
+            )}
+          </li>
+        ))}
+      </ol>
+    </>
+  );
+}
+
+function Impact({ stats, player, onOpen }: { stats: Stats; player: Player; onOpen: (p: PotholeSummary) => void }) {
+  const pct = stats.discovered ? (stats.repaired / stats.discovered) * 100 : 0;
+  const cityAwaiting = stats.needsVerification;
+  return (
+    <>
+      <div className="big-stat">
+        <strong>{pct.toFixed(0)}%</strong>
+        <span>of reported potholes verified fixed</span>
+      </div>
+      <div className="tiles">
+        <Tile label="Awaiting verification" value={cityAwaiting} accent="#CE8AFF" />
+        <Tile label="Confirmed hazards" value={stats.byStatus.verified} accent="#FF4D4D" />
+        <Tile label="Fixed" value={stats.repaired} accent="#76F2B2" />
+        <Tile label="On the city's list" value={stats.filed} />
+        <Tile label="Neighbors helping" value={stats.contributors} />
+        <Tile label="Median days to fix" value={stats.medianDaysToRepair ?? "–"} />
+      </div>
+      <p className="muted small">
+        Your progress: <b>{player.xp} XP</b> from {player.actions} contribution{player.actions === 1 ? "" : "s"}.
+      </p>
+      {stats.mostWanted.length > 0 && (
+        <BoardList title="Most wanted" items={stats.mostWanted} onPick={onOpen} right={(p) => `${p.votes} votes`} />
+      )}
+      {stats.worstStreets.length > 0 && (
+        <div className="board-list">
+          <h3>Worst streets</h3>
+          <ol>
+            {stats.worstStreets.map((s) => (
+              <li key={s.street}>
+                <span>{s.street}</span>
+                <span className="muted">{s.count}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+      <p className="muted small">
+        Potholes from the City of Corpus Christi&apos;s public work orders sync automatically. A closed work order
+        isn&apos;t counted as fixed until {REPAIR_THRESHOLD} neighbors confirm it.
+      </p>
+    </>
   );
 }
 
@@ -409,7 +798,6 @@ function BoardList({
   onPick: (p: PotholeSummary) => void;
   right: (p: PotholeSummary) => string;
 }) {
-  if (!items.length) return null;
   return (
     <div className="board-list">
       <h3>{title}</h3>
@@ -417,7 +805,7 @@ function BoardList({
         {items.map((p) => (
           <li key={p.id}>
             <button onClick={() => onPick(p)}>
-              <i style={{ background: STATUS_META[p.status].hex }} />
+              <i style={{ background: BEACON[beaconOf(p)].hex }} />
               {potholeName(p)}
             </button>
             <span className="muted">{right(p)}</span>
@@ -441,7 +829,7 @@ function ReportForm({
 }: {
   draft: Draft;
   onCancel: () => void;
-  onDone: (id: number) => void;
+  onDone: (id: number, withPhoto: boolean) => void;
   onOpenExisting: (p: PotholeSummary) => void;
 }) {
   const [nickname, setNickname] = useState("");
@@ -453,6 +841,7 @@ function ReportForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [duplicate, setDuplicate] = useState<PotholeSummary | null>(null);
+  const [more, setMore] = useState(false);
 
   useEffect(() => setStreet(draft.street), [draft.street]);
   useEffect(() => setDuplicate(null), [draft.lat, draft.lng]);
@@ -472,7 +861,7 @@ function ReportForm({
       if (force) fd.set("force", "1");
       for (const f of files) fd.append("photo", await shrinkPhoto(f));
       const { id } = await api<{ id: number }>("/api/potholes", { method: "POST", body: fd });
-      onDone(id);
+      onDone(id, files.length > 0);
     } catch (e) {
       const err = e as Error & { status?: number; body?: { duplicateOf?: PotholeSummary } };
       if (err.status === 409 && err.body?.duplicateOf) setDuplicate(err.body.duplicateOf);
@@ -483,21 +872,21 @@ function ReportForm({
   };
 
   return (
-    <aside className="panel">
-      <div className="panel-head">
-        <h2>Report a pothole</h2>
-        <button className="icon" onClick={onCancel} aria-label="Cancel">
-          ×
+    <aside className="sheet glass clip">
+      <div className="sheet-head">
+        <div>
+          <span className="kicker orange">New report · +{XP.report} XP</span>
+          <h2 className="display">{street || "Report a pothole"}</h2>
+        </div>
+        <button className="icon-btn plain" onClick={onCancel} aria-label="Cancel">
+          <Icon name="close" />
         </button>
       </div>
-      <p className="muted small">Pin dropped. Tap the map again to move it. Never use your phone while driving.</p>
+      <p className="muted small">Pin dropped. Tap the map again to move it.</p>
 
-      <label>
-        Street
-        <input value={street} onChange={(e) => setStreet(e.target.value)} placeholder="Looking up the street…" maxLength={120} />
-      </label>
-      <label>
-        Photos <span className="muted">(up to 4, helps the city find it)</span>
+      <label className="photo-drop">
+        <Icon name="camera" size={26} />
+        <span>{files.length ? `${files.length} photo${files.length > 1 ? "s" : ""} ready` : "Add a photo"}</span>
         <input
           type="file"
           accept="image/*"
@@ -514,60 +903,67 @@ function ReportForm({
         </div>
       )}
       <label>
-        How bad is it? <strong>{severity}/10</strong>
+        <span className="field">
+          How bad is it? <strong>{severity}/10</strong>
+        </span>
         <input type="range" min={1} max={10} value={severity} onChange={(e) => setSeverity(+e.target.value)} />
         <span className="scale muted small">
           <span>Annoying</span>
           <span>Tire-eater</span>
         </span>
       </label>
-      <label>
-        Give it a nickname <span className="muted">(optional)</span>
-        <input value={nickname} onChange={(e) => setNickname(e.target.value)} placeholder="e.g. The Grand Canyon" maxLength={60} />
-      </label>
-      <label>
-        Details <span className="muted">(optional)</span>
-        <textarea
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          placeholder="Which lane, how deep, nearest cross street…"
-          rows={3}
-          maxLength={1000}
-        />
-      </label>
-      <label>
-        Already reported it to the city? <span className="muted">(311 ticket #, optional)</span>
-        <input value={ticketNumber} onChange={(e) => setTicketNumber(e.target.value)} placeholder="e.g. 12345678" maxLength={40} />
-      </label>
+      <button className="text-btn left" onClick={() => setMore(!more)}>
+        {more ? "Fewer details" : "Add street, nickname, details or a 311 ticket"}
+      </button>
+      {more && (
+        <>
+          <label>
+            <span className="field">Street</span>
+            <input value={street} onChange={(e) => setStreet(e.target.value)} placeholder="Looking up the street…" maxLength={120} />
+          </label>
+          <label>
+            <span className="field">Nickname</span>
+            <input value={nickname} onChange={(e) => setNickname(e.target.value)} placeholder="e.g. The Monster on Horne Road" maxLength={60} />
+          </label>
+          <label>
+            <span className="field">Details</span>
+            <textarea
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Which lane, how deep, nearest cross street"
+              rows={3}
+              maxLength={1000}
+            />
+          </label>
+          <label>
+            <span className="field">311 ticket #, if you filed one</span>
+            <input value={ticketNumber} onChange={(e) => setTicketNumber(e.target.value)} maxLength={40} />
+          </label>
+        </>
+      )}
 
       {duplicate && (
         <div className="notice">
           <strong>Someone already reported a pothole right here.</strong>
-          <p>
-            {potholeName(duplicate)} has {duplicate.votes} votes. Confirm it and add your photo there instead?
-          </p>
+          <p>Confirm that one instead and earn the check.</p>
           <div className="row">
-            <button className="primary" onClick={() => onOpenExisting(duplicate)}>
+            <button className="cta small" onClick={() => onOpenExisting(duplicate)}>
               Open it
             </button>
-            <button className="ghost" disabled={busy} onClick={() => submit(true)}>
-              It's a different one
+            <button className="text-btn" disabled={busy} onClick={() => submit(true)}>
+              It&apos;s a different one
             </button>
           </div>
         </div>
       )}
       {error && <p className="error">{error}</p>}
       {!duplicate && (
-        <button className="primary wide" disabled={busy} onClick={() => submit()}>
+        <button className="cta wide" disabled={busy} onClick={() => submit()}>
           {busy ? "Sending…" : "Put it on the map"}
         </button>
       )}
-      <p className="muted small">
-        We match reports to the city's public work orders automatically. If the city doesn't have it yet, call 311 or
-        use the MyCC311 app, then add the ticket number here.{" "}
-        <a href={CITY_311_URL} target="_blank" rel="noreferrer">
-          City 311 info
-        </a>
+      <p className="safety">
+        <Icon name="shield" size={15} /> Report from a safe spot, never while driving.
       </p>
     </aside>
   );
@@ -575,29 +971,36 @@ function ReportForm({
 
 /* ---------------------------------------------------------------- */
 
-function PotholePanel({
+type SheetAction = "verify" | "fixed" | "photo" | "repaired" | "other";
+
+function MissionSheet({
   detail,
+  hood,
   onClose,
+  onNext,
   onChanged,
   say,
 }: {
   detail: PotholeDetail | null;
+  hood: string | null;
   onClose: () => void;
-  onChanged: (d: PotholeDetail, becameRepaired: boolean) => void;
+  onNext: () => void;
+  onChanged: (d: PotholeDetail, action: SheetAction) => void;
   say: (m: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [lightbox, setLightbox] = useState<number | null>(null);
   const [uploadKind, setUploadKind] = useState<PhotoKind>("before");
+  const [more, setMore] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   if (!detail) {
     return (
-      <aside className="panel">
-        <div className="panel-head">
-          <h2>Loading…</h2>
-          <button className="icon" onClick={onClose} aria-label="Close">
-            ×
+      <aside className="sheet glass clip">
+        <div className="sheet-head">
+          <span className="kicker purple">Loading mission…</span>
+          <button className="icon-btn plain" onClick={onClose} aria-label="Close">
+            <Icon name="close" />
           </button>
         </div>
       </aside>
@@ -605,35 +1008,33 @@ function PotholePanel({
   }
   const d = detail;
   const reload = async () => api<PotholeDetail>(`/api/potholes/${d.id}`);
-
-  const act = async (fn: () => Promise<PotholeDetail>) => {
+  const act = async (fn: () => Promise<PotholeDetail>, action: SheetAction) => {
     setBusy(true);
     try {
       const next = await fn();
-      onChanged(next, d.status !== "repaired" && next.status === "repaired");
+      const became = d.status !== "repaired" && next.status === "repaired";
+      onChanged(next, became ? "repaired" : action);
     } catch (e) {
       say((e as Error).message);
     } finally {
       setBusy(false);
     }
   };
-
   const vote = () =>
     act(async () => {
       await api(`/api/potholes/${d.id}/vote`, { method: "POST" });
       return reload();
-    });
+    }, "other");
   const report = (kind: "still_there" | "fixed" | "damage") =>
-    act(async () => {
-      const next = await api<PotholeDetail>(`/api/potholes/${d.id}/reports`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ kind }),
-      });
-      if (kind === "still_there") say("Thanks for checking! Your neighborhood gets the credit.");
-      if (kind === "fixed") say("Thanks! An after photo helps prove it's fixed.");
-      return next;
-    });
+    act(
+      () =>
+        api<PotholeDetail>(`/api/potholes/${d.id}/reports`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind }),
+        }),
+      kind === "still_there" ? "verify" : kind === "fixed" ? "fixed" : "other",
+    );
   const pickPhoto = (kind: PhotoKind) => {
     setUploadKind(kind);
     fileRef.current?.click();
@@ -644,12 +1045,11 @@ function PotholePanel({
       fd.set("photo", await shrinkPhoto(file));
       fd.set("kind", uploadKind);
       await api(`/api/potholes/${d.id}/photos`, { method: "POST", body: fd });
-      say("Photo added. Thanks!");
       return reload();
-    });
+    }, "photo");
   const share = async () => {
     const url = `${window.location.origin}/?p=${d.id}`;
-    const text = `${potholeName(d)} has been unresolved for ${daysSince(d.createdAt)} days. Vote to get it fixed:`;
+    const text = `Mission in ${d.neighborhood}: is this pothole on ${d.street || "this street"} still there? Help check it on No More Potholes.`;
     if (navigator.share) await navigator.share({ title: "No More Potholes", text, url }).catch(() => {});
     else {
       await navigator.clipboard.writeText(`${text} ${url}`);
@@ -657,132 +1057,152 @@ function PotholePanel({
     }
   };
 
-  const meta = STATUS_META[d.status];
+  const kind = beaconOf(d);
   const repaired = d.status === "repaired";
   const stale = needsVerification(d);
+  const city = d.source === "city";
   const before = d.photos.filter((p) => p.kind === "before");
   const after = d.photos.filter((p) => p.kind === "after");
-  const sinceCheck = daysSince(d.lastConfirmedAt);
+  const answered = d.mine.stillThere && !stale;
+  const neverChecked = d.stillThereCount === 0;
+  const unrated = city && d.proSeverity === null;
+  const kicker = repaired ? "Fixed" : stale ? "Field check" : BEACON[kind].label;
 
   return (
-    <aside className="panel">
-      <div className="panel-head">
-        <div>
-          <span className="muted small">
-            Pothole #{String(d.id).padStart(5, "0")} · {d.neighborhood}
-          </span>
-          <h2>{potholeName(d)}</h2>
-        </div>
-        <button className="icon" onClick={onClose} aria-label="Close">
-          ×
-        </button>
-      </div>
-      <div className="row">
-        <span className="chip" style={{ background: meta.hex }}>
-          {meta.label}
+    <aside className="sheet mission-sheet glass clip">
+      <div className="sheet-head">
+        <span className="kicker purple">
+          {d.neighborhood} / {kicker}
         </span>
-        <span className={`chip ticket ${d.ticketStatus}`}>
-          {TICKET_LABEL[d.ticketStatus]}
-          {d.ticketNumber ? ` · #${d.ticketNumber}` : ""}
+        <span className="row tight">
+          {!repaired && stale && <span className="xp-badge">+{XP.verify} XP</span>}
+          <button className="icon-btn plain" onClick={onClose} aria-label="Close">
+            <Icon name="close" />
+          </button>
         </span>
-        {d.source === "city" && <span className="chip ticket">From city records</span>}
-        {d.funded && <span className="chip funded">Funding secured</span>}
       </div>
-
-      {stale && !repaired && (
-        <div className="mission">
-          <strong>🔎 Needs a check</strong>
-          <span>
-            {d.status === "reported"
-              ? "Help verify this report. If you pass by safely, confirm it's still there."
-              : `Nobody has confirmed this in ${sinceCheck} days. Is it still there?`}
-          </span>
-        </div>
-      )}
+      <h2 className="display">{d.nickname || d.street || `Pothole #${d.id}`}</h2>
+      <p className="sub">
+        {city
+          ? `City work order${d.ticketNumber ? ` ${d.ticketNumber}` : ""} · ${neverChecked ? "awaiting first verification" : `${d.stillThereCount} neighbor check${d.stillThereCount === 1 ? "" : "s"}`}`
+          : `Reported ${daysSince(d.createdAt) === 0 ? "today" : `${daysSince(d.createdAt)} days ago`} · ${TICKET_LABEL[d.ticketStatus]}`}
+      </p>
 
       {before.length > 0 ? (
-        <PhotoStrip title={after.length ? "Before" : undefined} photos={before} onOpen={setLightbox} />
+        <PhotoStrip title={after.length ? "Before" : undefined} photos={before} onOpen={setLightbox} label="Original report" />
       ) : (
-        <div className="no-photo muted small">No photos yet. Add one so the city can see it.</div>
+        <button className="photo-empty" onClick={() => pickPhoto("before")} disabled={busy}>
+          <Icon name="camera" size={28} />
+          <span>{city ? "The city's record has no photo." : "No photo yet."} Be the first to add one.</span>
+          <b>+{XP.photo} XP</b>
+        </button>
       )}
       {after.length > 0 && <PhotoStrip title="After" photos={after} onOpen={setLightbox} />}
 
-      <dl className="facts">
-        <div>
-          <dt>Location</dt>
-          <dd>{d.street || `${d.lat.toFixed(5)}, ${d.lng.toFixed(5)}`}</dd>
+      {repaired ? (
+        <div className="done-banner">
+          <Icon name="check" size={22} /> Neighbors confirmed this one is fixed.
         </div>
-        <div>
-          <dt>Severity (community)</dt>
-          <dd>
-            {d.severity}/10
-            {d.proSeverity !== null && <span className="muted small"> · city: {d.proSeverity}/10</span>}
-          </dd>
-        </div>
-        <div>
-          <dt>Community votes</dt>
-          <dd>{d.votes}</dd>
-        </div>
-        <div>
-          <dt>{repaired ? "Took to fix" : d.source === "city" ? "On the city's list for" : "Days unresolved"}</dt>
-          <dd>
-            {d.source === "city" && !repaired ? "at least " : ""}
-            {daysSince(d.createdAt, d.repairedAt)} days
-          </dd>
-        </div>
-        <div>
-          <dt>Neighbors confirming</dt>
-          <dd>
-            {d.stillThereCount}
-            <span className="muted small"> · last {sinceCheck === 0 ? "today" : `${sinceCheck}d ago`}</span>
-          </dd>
-        </div>
-        <div>
-          <dt>Vehicle damage reports</dt>
-          <dd>{d.damageReports}</dd>
-        </div>
-      </dl>
-      {d.description && <p className="desc">{d.description}</p>}
-
-      {!repaired && (
-        <button className={`primary wide ${d.mine.voted ? "voted" : ""}`} disabled={busy} onClick={vote}>
-          {d.mine.voted ? "✓ You voted to fix this" : "👍 Vote to get it fixed"}
-        </button>
+      ) : (
+        <>
+          <h3 className="question">{answered ? "Thanks for checking" : "Is it still there?"}</h3>
+          <div className="answer-row">
+            <button className="answer still" disabled={busy || answered} onClick={() => report("still_there")}>
+              <Icon name="alert" size={22} /> {answered ? "Confirmed" : "Still there"}
+            </button>
+            <button className="answer fixed" disabled={busy || d.mine.fixed} onClick={() => report("fixed")}>
+              <Icon name="check" size={22} /> {d.mine.fixed ? `Fixed ${d.fixedCount}/${REPAIR_THRESHOLD}` : "Looks fixed"}
+            </button>
+          </div>
+          <div className="row center small-links">
+            <button className="text-btn" onClick={onNext}>
+              Can&apos;t tell
+            </button>
+            <span>·</span>
+            <button className="text-btn" onClick={onNext}>
+              Skip to next
+            </button>
+            <span>·</span>
+            <button className="text-btn" onClick={share}>
+              Share mission
+            </button>
+          </div>
+          <p className="safety">
+            <Icon name="shield" size={15} /> Check from a safe spot, away from traffic.
+          </p>
+        </>
       )}
-      <div className="row">
-        {!repaired && (
-          <button
-            className="ghost"
-            disabled={busy || (d.mine.stillThere && !stale)}
-            onClick={() => report("still_there")}
-          >
-            {d.mine.stillThere && !stale ? "✓ Confirmed" : "Still there"}
-          </button>
-        )}
-        {!repaired && (
-          <button className="ghost" disabled={busy || d.mine.fixed} onClick={() => report("fixed")}>
-            {d.mine.fixed ? `✓ Marked fixed (${d.fixedCount}/3)` : "It's been fixed"}
-          </button>
-        )}
-        {!repaired && (
-          <button className="ghost" disabled={busy} onClick={() => pickPhoto("before")}>
-            Add photo
-          </button>
-        )}
-        {(repaired || d.mine.fixed) && (
-          <button className="ghost" disabled={busy} onClick={() => pickPhoto("after")}>
-            Add an after photo
-          </button>
-        )}
-        {!repaired && (
-          <button className="ghost" disabled={busy} onClick={() => report("damage")}>
-            It damaged my car
-          </button>
-        )}
-        <button className="ghost" onClick={share}>
-          Share
-        </button>
-      </div>
+
+      <button className="text-btn left more-toggle" onClick={() => setMore(!more)}>
+        {more ? "Hide details" : "Details, votes and photos"}
+      </button>
+      {more && (
+        <>
+          <dl className="facts">
+            <div>
+              <dt>Location</dt>
+              <dd>{d.street || `${d.lat.toFixed(5)}, ${d.lng.toFixed(5)}`}</dd>
+            </div>
+            <div>
+              <dt>Severity</dt>
+              <dd>
+                {unrated ? "Unrated" : `${d.severity}/10`}
+                {d.proSeverity !== null && <span className="muted small"> · city {d.proSeverity}/10</span>}
+              </dd>
+            </div>
+            <div>
+              <dt>Neighbors confirming</dt>
+              <dd>{neverChecked ? "Awaiting first check" : `${d.stillThereCount} of ${VERIFY_THRESHOLD}`}</dd>
+            </div>
+            <div>
+              <dt>{city ? "City status" : "With the city"}</dt>
+              <dd>{TICKET_LABEL[d.ticketStatus]}</dd>
+            </div>
+            <div>
+              <dt>Votes to fix</dt>
+              <dd>{d.votes}</dd>
+            </div>
+            <div>
+              <dt>Vehicle damage reports</dt>
+              <dd>{d.damageReports}</dd>
+            </div>
+          </dl>
+          {d.description && <p className="desc">{d.description}</p>}
+          <div className="row">
+            {!repaired && (
+              <button className={`chip-btn ${d.mine.voted ? "on" : ""}`} disabled={busy} onClick={vote}>
+                <Icon name="thumb" size={15} /> {d.mine.voted ? "Voted" : "Vote to fix"}
+              </button>
+            )}
+            {!repaired && (
+              <button className="chip-btn" disabled={busy} onClick={() => pickPhoto("before")}>
+                <Icon name="camera" size={15} /> Add photo
+              </button>
+            )}
+            {(repaired || d.mine.fixed) && (
+              <button className="chip-btn" disabled={busy} onClick={() => pickPhoto("after")}>
+                <Icon name="camera" size={15} /> After photo
+              </button>
+            )}
+            {!repaired && (
+              <button className="chip-btn" disabled={busy} onClick={() => report("damage")}>
+                <Icon name="car" size={15} /> It damaged my car
+              </button>
+            )}
+          </div>
+          <p className="muted small">
+            Turns into a confirmed hazard once {VERIFY_THRESHOLD} neighbors check it, and green once {REPAIR_THRESHOLD}{" "}
+            say it&apos;s fixed.{" "}
+            {d.ticketStatus === "not_filed" ? "The city doesn't have a work order for this yet; 311 or MyCC311 starts one. " : ""}
+            <a href={CITY_311_URL} target="_blank" rel="noreferrer">
+              City 311 info
+            </a>
+          </p>
+          {hood && hood !== d.neighborhood && (
+            <p className="muted small">This one counts for {d.neighborhood}, not your crew ({hood}).</p>
+          )}
+        </>
+      )}
       <input
         ref={fileRef}
         type="file"
@@ -795,19 +1215,6 @@ function PotholePanel({
           e.target.value = "";
         }}
       />
-      {!repaired && (
-        <p className="muted small">
-          Turns orange once 3 neighbors confirm it and green once 3 say it's fixed.{" "}
-          {d.ticketStatus === "not_filed"
-            ? "The city doesn't have a work order for this yet. Calling 311 or using MyCC311 gets one started. "
-            : ""}
-          <a href={CITY_311_URL} target="_blank" rel="noreferrer">
-            City 311 info
-          </a>
-          .
-        </p>
-      )}
-
       {lightbox && (
         <div className="lightbox" onClick={() => setLightbox(null)}>
           <img src={`/api/photos/${lightbox}`} alt="Pothole photo" />
@@ -821,18 +1228,21 @@ function PhotoStrip({
   title,
   photos,
   onOpen,
+  label,
 }: {
   title?: string;
   photos: { id: number }[];
   onOpen: (id: number) => void;
+  label?: string;
 }) {
   return (
     <div>
       {title && <h3 className="strip-title">{title}</h3>}
       <div className="gallery">
-        {photos.map((ph) => (
+        {photos.map((ph, i) => (
           <button key={ph.id} onClick={() => onOpen(ph.id)}>
             <img src={`/api/photos/${ph.id}`} alt={`${title || "Pothole"} photo`} loading="lazy" />
+            {i === 0 && label && <span className="photo-label">{label}</span>}
           </button>
         ))}
       </div>
