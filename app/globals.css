@@ -324,7 +324,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--purple); ou
 
 /* ---------- Landing v2: promise, find my street, how it works, First 151 ---------- */
 .promise { margin: 0; font-size: 23px; font-weight: 700; line-height: 1.3; max-width: 560px; animation: rise 0.6s 0.5s both; text-shadow: 0 2px 16px rgba(0,0,0,.5); }
-.find-street { position: relative; display: flex; align-items: center; gap: 8px; max-width: 560px; padding: 6px 6px 6px 14px; background: rgba(16, 23, 39, 0.72); backdrop-filter: blur(10px); border: 1px solid rgba(255, 245, 223, 0.25); border-radius: 8px; animation: rise 0.6s 0.6s both; }
+.find-street { position: relative; z-index: 6; display: flex; align-items: center; gap: 8px; max-width: 560px; padding: 6px 6px 6px 14px; background: rgba(16, 23, 39, 0.72); backdrop-filter: blur(10px); border: 1px solid rgba(255, 245, 223, 0.25); border-radius: 8px; animation: rise 0.6s 0.6s both; }
 .find-street > svg { color: var(--orange); flex: none; }
 .find-street input { border: 0; background: none; font-size: 17px; padding: 10px 4px; }
 .find-street input:focus { outline: none; }
@@ -396,3 +396,4 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--purple); ou
 }
 .mission-list .near-row .follow-btn { width: auto; flex: none; padding: 7px 10px; justify-content: center; }
 .mission-list .near-row > button:first-child { flex: 1; width: auto; }
+.find-street .results { background: #151d31; box-shadow: 0 16px 40px rgba(0,0,0,.5); }
