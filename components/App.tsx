@@ -41,6 +41,11 @@ import {
   rankOf,
   savePlayer,
   streak,
+  STARTER,
+  StarterKey,
+  FOUNDING_SCOUT,
+  finishStarter,
+  nextStarter,
 } from "@/lib/game";
 import { BEACON_GLYPH, GLYPH } from "@/lib/icons";
 import { BLOCK_META, BlockColor, blockId, buildBlocks, greenShare } from "@/lib/blocks";
@@ -63,6 +68,8 @@ type Payoff = {
   lines: { icon: string; text: string; color?: string }[];
   share?: { id: number; street: string };
   near?: { lat: number; lng: number };
+  /** Set when this action finished a starter mission. */
+  starter?: { done: number; next: StarterKey | null; badge: boolean };
 };
 
 export function Icon({ name, size = 18, className }: { name: string; size?: number; className?: string }) {
@@ -218,10 +225,18 @@ export default function App() {
   };
 
   /** Award XP, refresh, and show what the action moved: the block, the crew, the city. */
-  const celebrate = async (action: XpAction | null, title: string, potholeId: number) => {
+  const celebrate = async (action: XpAction | null, title: string, potholeId: number, starterKey?: StarterKey) => {
     const prevList = potholes;
     const prevStats = stats;
     if (action) updatePlayer((p) => award(p, action));
+    let starter: Payoff["starter"];
+    if (starterKey && !player.starter.includes(starterKey)) {
+      const after = finishStarter(player, starterKey);
+      updatePlayer((p) => finishStarter(p, starterKey));
+      const n = STARTER.findIndex((m) => m.key === starterKey) + 1;
+      title = after.badges.includes(FOUNDING_SCOUT) && !player.badges.includes(FOUNDING_SCOUT) ? "Founding Scout unlocked" : `Starter mission ${n} complete`;
+      starter = { done: after.starter.length, next: nextStarter(after)?.key ?? null, badge: after.badges.includes(FOUNDING_SCOUT) && !player.badges.includes(FOUNDING_SCOUT) };
+    }
     const next = await refresh().catch(() => null);
     const list = next?.list ?? prevList;
     const nextStats = next?.s ?? prevStats;
@@ -274,6 +289,7 @@ export default function App() {
       lines,
       share: p ? { id: p.id, street: p.street } : undefined,
       near: p ? { lat: p.lat, lng: p.lng } : undefined,
+      starter,
     });
   };
   const sharePothole = async (id: number, street: string) => {
@@ -291,6 +307,30 @@ export default function App() {
     try {
       sessionStorage.setItem("nmp_intro", "1");
     } catch {}
+  };
+
+  /** Point the player at a starter mission. */
+  const runStarter = (key: StarterKey) => {
+    setPayoff(null);
+    if (key === "vote") {
+      setSelectedId(null);
+      if (spot) {
+        setTab("near");
+        fly(spot.lat, spot.lng);
+        say("Tap the pothole you hate most, then hit Vote to fix first.");
+      } else {
+        setTab("map");
+        setSearchOpen(true);
+        say("Type your street, then tap the worst pothole on it.");
+      }
+    } else if (key === "check") {
+      setTab("map");
+      goNextCheck(spot ?? undefined);
+      say("Only answer if you've seen it this week.");
+    } else {
+      startReport();
+      say("Add a photo. Proof moves it up the list.");
+    }
   };
 
   const startReport = () => {
@@ -394,7 +434,11 @@ export default function App() {
         </button>
       )}
 
-      {!reporting && !selectedId && tab === "map" && (
+      {!reporting && !selectedId && tab === "map" && nextStarter(player) && (
+        <StarterCard player={player} onGo={runStarter} />
+      )}
+
+      {!reporting && !selectedId && tab === "map" && !nextStarter(player) && (
         <MissionCard
           crew={myCrew}
           hood={hood}
@@ -470,7 +514,7 @@ export default function App() {
           onDone={async (id, withPhoto) => {
             cancelReport();
             setSelectedId(id);
-            await celebrate("report", withPhoto ? "Pothole on the map, with proof" : "Pothole on the map", id);
+            await celebrate("report", withPhoto ? "Pothole on the map, with proof" : "Pothole on the map", id, "report");
             setTimeout(() => autoFollow(id), 0);
           }}
         />
@@ -490,11 +534,13 @@ export default function App() {
             setDetail(d);
             if (action === "verify" || action === "fixed")
               updatePlayer((p) => follow(markChecked(p, d.id), d));
-            if (action === "verify") return celebrate("verify", "Mission complete", d.id);
-            if (action === "fixed") return celebrate("verify", `Repair reported. ${REPAIR_THRESHOLD} neighbors turn it green`, d.id);
+            if (action === "verify") return celebrate("verify", "Mission complete", d.id, "check");
+            if (action === "fixed") return celebrate("verify", `Repair reported. ${REPAIR_THRESHOLD} neighbors turn it green`, d.id, "check");
             if (action === "photo") return celebrate("photo", "Evidence added", d.id);
             if (action === "repaired") return celebrate("repair", "One down, Corpus", d.id);
+            if (action === "vote" && !player.starter.includes("vote")) return celebrate("vote", "Vote counted", d.id, "vote");
             if (action === "vote") {
+              updatePlayer((p) => award(p, "vote"));
               const r = priorityRanks(potholes.map((p) => (p.id === d.id ? { ...p, votes: d.votes } : p))).get(d.id);
               say(r ? `Vote counted. It's #${r} on the fix-first list.` : "Vote counted.");
             }
@@ -521,7 +567,7 @@ export default function App() {
             try {
               localStorage.setItem("nmp_explained", "1");
             } catch {}
-            if (find) setSearchOpen(true);
+            if (find) runStarter("vote");
           }}
         />
       )}
@@ -531,6 +577,25 @@ export default function App() {
           <div className="payoff glass clip" role="dialog" aria-live="polite" onClick={(e) => e.stopPropagation()}>
             <span className="kicker green">{payoff.title}</span>
             {payoff.xp > 0 && <strong className="payoff-xp">+{payoff.xp} XP</strong>}
+            {payoff.starter?.badge && (
+              <div className="scout-badge">
+                <Icon name="shield" size={34} />
+                <span>
+                  <b>Founding Scout</b>
+                  <small>One of the first in Corpus Christi to finish the starter missions.</small>
+                </span>
+              </div>
+            )}
+            {payoff.starter && (
+              <div className="starter-steps" aria-label={`${payoff.starter.done} of ${STARTER.length} starter missions`}>
+                {STARTER.map((m, i) => (
+                  <i key={m.key} className={i < payoff.starter!.done ? "on" : ""} />
+                ))}
+                <b>
+                  {payoff.starter.done} of {STARTER.length} starter missions
+                </b>
+              </div>
+            )}
             <ul>
               {payoff.lines.map((l, i) => (
                 <li key={i} style={{ animationDelay: `${0.35 + i * 0.35}s` }}>
@@ -541,16 +606,24 @@ export default function App() {
                 </li>
               ))}
             </ul>
+            {payoff.starter?.next && (
+              <p className="up-next">
+                Up next: <b>{STARTER.find((m) => m.key === payoff.starter!.next)!.title}</b>
+              </p>
+            )}
             <div className="payoff-actions">
               <button
                 className="cta"
                 onClick={() => {
                   const near = payoff.near;
+                  const nextKey = payoff.starter ? payoff.starter.next : nextStarter(player)?.key;
                   setPayoff(null);
-                  goNextCheck(near);
+                  if (nextKey) runStarter(nextKey);
+                  else goNextCheck(near);
                 }}
               >
-                Next mission <Icon name="arrow" />
+                {payoff.starter?.next ? `Start mission ${STARTER.findIndex((m) => m.key === payoff.starter!.next) + 1}` : "Next mission"}{" "}
+                <Icon name="arrow" />
               </button>
               {payoff.share && (
                 <button className="cta-ghost" onClick={() => payoff.share && sharePothole(payoff.share.id, payoff.share.street)}>
@@ -875,6 +948,36 @@ function Explainer({ stats, onDone }: { stats: Stats | null; onDone: (find: bool
   );
 }
 
+function StarterCard({ player, onGo }: { player: Player; onGo: (k: StarterKey) => void }) {
+  const cur = nextStarter(player);
+  if (!cur) return null;
+  return (
+    <div className="mission-card starter-card glass clip">
+      <span className="kicker purple">
+        Starter missions · {player.starter.length} of {STARTER.length}
+      </span>
+      <ol className="starter-list">
+        {STARTER.map((m, i) => {
+          const done = player.starter.includes(m.key);
+          return (
+            <li key={m.key} className={done ? "done" : m.key === cur.key ? "now" : ""}>
+              <span className="n">{done ? <Icon name="check" size={14} /> : i + 1}</span>
+              {m.title}
+            </li>
+          );
+        })}
+      </ol>
+      <p>{cur.hint}</p>
+      <div className="row">
+        <button className="cta small" onClick={() => onGo(cur.key)}>
+          {cur.go} <Icon name="arrow" />
+        </button>
+      </div>
+      <small className="muted">Finish all 3 to earn the Founding Scout badge.</small>
+    </div>
+  );
+}
+
 function MissionCard({
   crew,
   hood,
@@ -1150,6 +1253,15 @@ function Mine({
           </small>
         </span>
       </div>
+      {player.badges.includes(FOUNDING_SCOUT) && (
+        <div className="scout-badge">
+          <Icon name="shield" size={30} />
+          <span>
+            <b>Founding Scout</b>
+            <small>Finished the starter missions.</small>
+          </span>
+        </div>
+      )}
       <div className="tiles">
         <Tile label="Following" value={following} />
         <Tile label="Your checks" value={player.checked.length} accent="#CE8AFF" />

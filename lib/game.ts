@@ -8,7 +8,7 @@ import { NEIGHBORHOODS, PotholeSummary, STALE_DAYS, distanceMeters, needsVerific
  * keeps the XP honest until accounts arrive.
  * ------------------------------------------------------------------ */
 
-export const XP = { verify: 50, report: 100, photo: 75, repair: 150 } as const;
+export const XP = { verify: 50, report: 100, photo: 75, repair: 150, vote: 10 } as const;
 export type XpAction = keyof typeof XP;
 
 export const RANKS = [
@@ -30,10 +30,44 @@ export interface Player {
   /** Local dates (YYYY-MM-DD) with at least one contribution, newest last. */
   days: string[];
   actions: number;
+  /** Starter missions finished on this device (keys of STARTER). */
+  starter: StarterKey[];
+  badges: string[];
+}
+
+/* Starter missions: the first things a new player does, in order. */
+export type StarterKey = "vote" | "check" | "report";
+export const STARTER: { key: StarterKey; title: string; hint: string; go: string }[] = [
+  {
+    key: "vote",
+    title: "Vote for the pothole you hate most",
+    hint: "Find your street, tap the worst pothole on it, and vote it up the fix-first list.",
+    go: "Find my street",
+  },
+  {
+    key: "check",
+    title: "Confirm one you've driven past",
+    hint: "Pick a purple pothole you've actually seen this week and tell us if it's still there.",
+    go: "Show me one",
+  },
+  {
+    key: "report",
+    title: "Report a new one with a photo",
+    hint: "Next time you're parked near a pothole that's not on the map, snap it and drop a pin.",
+    go: "Report a pothole",
+  },
+];
+export const FOUNDING_SCOUT = "founding-scout";
+export const nextStarter = (p: Player) => STARTER.find((m) => !p.starter.includes(m.key)) ?? null;
+export function finishStarter(p: Player, key: StarterKey): Player {
+  if (p.starter.includes(key)) return p;
+  const starter = [...p.starter, key];
+  const badges = starter.length >= STARTER.length && !p.badges.includes(FOUNDING_SCOUT) ? [...p.badges, FOUNDING_SCOUT] : p.badges;
+  return { ...p, starter, badges };
 }
 
 const KEY = "nmp_player";
-export const newPlayer = (): Player => ({ xp: 0, checked: [], follows: {}, neighborhood: null, days: [], actions: 0 });
+export const newPlayer = (): Player => ({ xp: 0, checked: [], follows: {}, neighborhood: null, days: [], actions: 0, starter: [], badges: [] });
 const today = () => new Date().toLocaleDateString("en-CA");
 
 export function loadPlayer(): Player {
@@ -47,6 +81,8 @@ export function loadPlayer(): Player {
         neighborhood: p.neighborhood ?? null,
         days: p.days || [],
         actions: p.actions || 0,
+        starter: Array.isArray(p.starter) ? p.starter : [],
+        badges: Array.isArray(p.badges) ? p.badges : [],
       };
   } catch {}
   return newPlayer();
