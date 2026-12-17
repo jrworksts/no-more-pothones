@@ -14,7 +14,8 @@ import {
   VERIFY_THRESHOLD,
   needsVerification,
 } from "@/lib/types";
-import { api, daysSince, Place, searchPlaces, shrinkPhoto, streetAt } from "@/lib/client";
+import { api, daysSince, Place, shrinkPhoto, streetAt } from "@/lib/client";
+import { Suggestion, suggestPlaces } from "@/lib/places";
 import type { FollowUpdate } from "@/lib/game";
 import {
   BEACON,
@@ -276,9 +277,6 @@ export default function App() {
         </nav>
 
         <div className="hud-right">
-          <button className="glass icon-btn" onClick={() => setSearchOpen(!searchOpen)} aria-label="Search an address">
-            <Icon name={searchOpen ? "close" : "search"} />
-          </button>
           {days > 0 && (
             <div className="glass streak" title="Days in a row you've helped">
               <Icon name="flame" size={16} /> {days}<span className="label"> day streak</span>
@@ -301,8 +299,12 @@ export default function App() {
         </div>
       </header>
 
-      {searchOpen && (
-        <SearchBox
+      {!intro && (
+        <AddressSearch
+          key={searchOpen ? "focus" : "idle"}
+          autoFocus={searchOpen}
+          className="top-search glass"
+          placeholder="Find an address or street"
           onPick={findStreet}
         />
       )}
@@ -518,7 +520,12 @@ function Landing({
           potholes<span>.</span>
         </h1>
         <p className="promise">Report the pothole you&apos;re tired of hitting, and track it until it&apos;s fixed.</p>
-        <FindStreet onPick={(p) => go(() => onFind(p))()} />
+        <AddressSearch
+          className="find-street"
+          button="Find my street"
+          placeholder="Your street or address"
+          onPick={(p) => go(() => onFind(p))()}
+        />
         <div className="landing-actions">
           <button className="cta-ghost" onClick={go(onReport)}>
             <Icon name="pin" /> Report a pothole
@@ -578,41 +585,120 @@ function Landing({
   );
 }
 
-function FindStreet({ onPick }: { onPick: (p: Place) => void }) {
+/** Address box with live suggestions (Google Places, OpenStreetMap fallback). */
+function AddressSearch({
+  onPick,
+  className,
+  button,
+  placeholder = "Search an address or street",
+  autoFocus,
+}: {
+  onPick: (p: Place) => void;
+  className: string;
+  button?: string;
+  placeholder?: string;
+  autoFocus?: boolean;
+}) {
   const [q, setQ] = useState("");
-  const [results, setResults] = useState<Place[] | null>(null);
+  const [items, setItems] = useState<Suggestion[] | null>(null);
   const [busy, setBusy] = useState(false);
+  const [active, setActive] = useState(0);
+  const [msg, setMsg] = useState("");
+  const seq = useRef(0);
+
+  useEffect(() => {
+    const text = q.trim();
+    if (text.length < 3) {
+      setItems(null);
+      return;
+    }
+    const n = ++seq.current;
+    const t = setTimeout(async () => {
+      setBusy(true);
+      const r = await suggestPlaces(text).catch(() => []);
+      if (n !== seq.current) return;
+      setBusy(false);
+      setItems(r);
+      setActive(0);
+    }, 250);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  const choose = async (s?: Suggestion) => {
+    if (!s) return;
+    setBusy(true);
+    setMsg("");
+    const place = await s.resolve().catch(() => null);
+    setBusy(false);
+    if (!place) {
+      setMsg("That address is outside Corpus Christi.");
+      return;
+    }
+    setItems(null);
+    setQ(place.label.split(",")[0]);
+    onPick(place);
+  };
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (items?.length) return choose(items[active]);
     if (q.trim().length < 3) return;
     setBusy(true);
-    const r = await searchPlaces(q.trim()).catch(() => []);
+    const r = await suggestPlaces(q.trim()).catch(() => []);
     setBusy(false);
-    if (r.length === 1) onPick(r[0]);
-    else setResults(r);
+    if (r.length) choose(r[0]);
+    else setItems([]);
   };
+
   return (
-    <form className="find-street" onSubmit={submit}>
-      <Icon name="search" size={22} />
+    <form className={className} onSubmit={submit} role="search">
+      <Icon name="search" size={20} />
       <input
+        autoFocus={autoFocus}
         value={q}
         onChange={(e) => {
           setQ(e.target.value);
-          setResults(null);
+          setMsg("");
         }}
-        placeholder="Your street or address"
-        aria-label="Find my street"
+        onKeyDown={(e) => {
+          if (!items?.length) return;
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            setActive((a) => Math.min(items.length - 1, a + 1));
+          } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            setActive((a) => Math.max(0, a - 1));
+          } else if (e.key === "Escape") setItems(null);
+        }}
+        placeholder={placeholder}
+        aria-label={placeholder}
+        autoComplete="off"
+        enterKeyHint="search"
       />
-      <button className="cta" disabled={busy}>
-        {busy ? "…" : "Find my street"}
-      </button>
-      {results && (
+      {busy && <span className="spinner" />}
+      {button && (
+        <button className="cta" disabled={busy}>
+          {button}
+        </button>
+      )}
+      {(items || msg) && (
         <ul className="results">
-          {results.length === 0 && <li className="muted">No matches in Corpus Christi. Try a street name.</li>}
-          {results.map((r) => (
-            <li key={r.label + r.lat}>
-              <button type="button" onClick={() => onPick(r)}>
-                {r.label}
+          {msg && <li className="muted">{msg}</li>}
+          {items && items.length === 0 && !msg && (
+            <li className="muted">No matches in Corpus Christi. Try the street name and house number.</li>
+          )}
+          {items?.map((r, i) => (
+            <li key={r.label + i}>
+              <button
+                type="button"
+                className={i === active ? "on" : ""}
+                onMouseEnter={() => setActive(i)}
+                onClick={() => choose(r)}
+              >
+                <Icon name="pin" size={16} />
+                <span>
+                  <b>{r.label}</b>
+                  {r.sub && <small>{r.sub.replace(/, USA$/, "")}</small>}
+                </span>
               </button>
             </li>
           ))}
@@ -751,47 +837,6 @@ function Legend() {
         </span>
       ))}
     </div>
-  );
-}
-
-function SearchBox({ onPick }: { onPick: (p: Place) => void }) {
-  const [q, setQ] = useState("");
-  const [results, setResults] = useState<Place[] | null>(null);
-  const [busy, setBusy] = useState(false);
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (q.trim().length < 3) return;
-    setBusy(true);
-    setResults(await searchPlaces(q.trim()).catch(() => []));
-    setBusy(false);
-  };
-  return (
-    <form className="search glass" onSubmit={submit}>
-      <Icon name="search" />
-      <input
-        autoFocus
-        value={q}
-        onChange={(e) => {
-          setQ(e.target.value);
-          setResults(null);
-        }}
-        placeholder="Search an address or street"
-        aria-label="Search an address or street"
-      />
-      {busy && <span className="spinner" />}
-      {results && (
-        <ul className="results">
-          {results.length === 0 && <li className="muted">No matches in Corpus Christi</li>}
-          {results.map((r) => (
-            <li key={r.label + r.lat}>
-              <button type="button" onClick={() => onPick(r)}>
-                {r.label}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </form>
   );
 }
 
