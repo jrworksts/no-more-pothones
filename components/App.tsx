@@ -51,6 +51,7 @@ import { BEACON_GLYPH, GLYPH } from "@/lib/icons";
 import { BLOCK_META, BlockColor, blockId, buildBlocks, greenShare } from "@/lib/blocks";
 import type { MapMode } from "./CityMap";
 
+import MapGuard from "./MapGuard";
 const CityMap = dynamic(() => import("./CityMap"), { ssr: false, loading: () => <div className="map" /> });
 const HAS_GOOGLE_3D = Boolean(process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY);
 /** Opening clip; empty string turns it off. */
@@ -439,17 +440,19 @@ export default function App() {
 
   return (
     <div className={`app ${intro ? "in-intro" : ""}`}>
-      <CityMap
-        potholes={shown}
-        selectedId={selectedId}
-        mode={mode}
-        placing={reporting}
-        draftPin={draft}
-        flyTo={flyTo}
-        intro={intro}
-        onSelect={(id) => !reporting && setSelectedId(id)}
-        onPlace={place}
-      />
+      <MapGuard>
+        <CityMap
+          potholes={shown}
+          selectedId={selectedId}
+          mode={mode}
+          placing={reporting}
+          draftPin={draft}
+          flyTo={flyTo}
+          intro={intro}
+          onSelect={(id) => !reporting && setSelectedId(id)}
+          onPlace={place}
+        />
+      </MapGuard>
       <div className="grade" aria-hidden />
 
       {/* ---------- HUD ---------- */}
