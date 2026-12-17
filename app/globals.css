@@ -505,3 +505,11 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--purple); ou
 .stats-table { border-collapse: collapse; font-size: 13px; min-width: 360px; }
 .stats-table th, .stats-table td { text-align: left; padding: 4px 14px 4px 0; border-bottom: 1px solid rgba(255,255,255,.08); }
 .stats-table th { opacity: .7; font-weight: 600; }
+
+/* Email alerts */
+.mail-btn { align-self: flex-start; display: inline-flex; align-items: center; gap: 7px; background: none; border: 1px dashed rgba(206,138,255,.6); color: var(--purple); border-radius: 6px; padding: 7px 11px; font-size: 14px; font-weight: 700; cursor: pointer; }
+.mail-btn:hover { background: rgba(206,138,255,.1); }
+.mail-on { display: flex; align-items: center; gap: 6px; margin: 0; color: #76F2B2; font-size: 14px; font-weight: 700; }
+.mail-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.mail-form input { flex: 1 1 200px; min-width: 0; padding: 9px 11px; border-radius: 6px; border: 1px solid var(--line); background: rgba(16,23,39,.6); color: var(--ivory); font-size: 15px; }
+.mail-form small { flex-basis: 100%; font-size: 12px; opacity: .7; }

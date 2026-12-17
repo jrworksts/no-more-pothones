@@ -126,6 +126,20 @@ export default function App() {
     if (deep || seen) setIntro(false);
   }, []);
 
+  /* Email alerts (no account: an email follows potholes and keeps a copy of progress). */
+  const [mailOn, setMailOn] = useState(false);
+  const [mailed, setMailed] = useState<number[]>([]);
+  const [savedEmail, setSavedEmail] = useState("");
+  useEffect(() => {
+    fetch("/api/alerts")
+      .then((r) => r.json())
+      .then((j) => setMailOn(Boolean(j.enabled)))
+      .catch(() => {});
+    try {
+      setMailed(JSON.parse(localStorage.getItem("nmp_mailed") || "[]"));
+      setSavedEmail(localStorage.getItem("nmp_email") || "");
+    } catch {}
+  }, []);
   const updatePlayer = (fn: (p: Player) => Player) =>
     setPlayer((p) => {
       const next = fn(p);
@@ -169,6 +183,47 @@ export default function App() {
     }
   }, [potholes, selectedId]);
 
+  // "Open your progress on another phone" link from an alert email.
+  useEffect(() => {
+    const key = new URLSearchParams(window.location.search).get("restore");
+    if (!key) return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete("restore");
+    window.history.replaceState(null, "", url);
+    fetch(`/api/alerts/restore?key=${encodeURIComponent(key)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (!j) return say("That link has expired.");
+        try {
+          localStorage.setItem("nmp_mail_key", key);
+        } catch {}
+        const remote = j.progress as Player | null;
+        if (remote && typeof remote.xp === "number" && remote.xp >= player.xp) {
+          savePlayer({ ...newPlayer(), ...remote });
+          setPlayer(loadPlayer());
+          say("Your progress is back on this phone.");
+        } else say("You're all set on this phone.");
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // Keep the email's copy of progress current.
+  useEffect(() => {
+    let key = "";
+    try {
+      key = localStorage.getItem("nmp_mail_key") || "";
+    } catch {}
+    if (!key || !player.actions) return;
+    const t = setTimeout(() => {
+      fetch("/api/alerts/progress", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ key, progress: player }),
+      }).catch(() => {});
+    }, 3000);
+    return () => clearTimeout(t);
+  }, [player]);
+
   useEffect(() => {
     const url = new URL(window.location.href);
     if (selectedId) url.searchParams.set("p", String(selectedId));
@@ -203,6 +258,29 @@ export default function App() {
   const autoFollow = (id: number) => {
     const p = potholes.find((x) => x.id === id);
     if (p && !player.follows[id]) updatePlayer((pl) => follow(pl, p));
+  };
+  const emailFollow = async (id: number, email: string) => {
+    const r = await fetch("/api/alerts", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email, potholeId: id, progress: player }),
+    }).catch(() => null);
+    const j = r ? await r.json().catch(() => ({})) : {};
+    if (!r || !r.ok) {
+      say(j.error || "Couldn't sign you up. Try again.");
+      return false;
+    }
+    const next = [...new Set([...mailed, id])];
+    setMailed(next);
+    setSavedEmail(email);
+    try {
+      localStorage.setItem("nmp_mailed", JSON.stringify(next.slice(-200)));
+      localStorage.setItem("nmp_email", email);
+      localStorage.setItem("nmp_mail_key", j.key);
+    } catch {}
+    autoFollow(id);
+    say(j.isNew ? "You're in. Check your inbox: we'll email you when it changes." : "You already get emails for this one.");
+    return true;
   };
   const findStreet = (pl: Place) => {
     track("find_street");
@@ -535,6 +613,11 @@ export default function App() {
           inLineCount={ranks.size}
           following={detail ? isFollowing(detail.id) : false}
           onFollow={() => detail && toggleFollow(detail)}
+          mail={
+            mailOn && detail
+              ? { on: mailed.includes(detail.id), saved: savedEmail, send: (email: string) => emailFollow(detail.id, email) }
+              : null
+          }
           onClose={() => setSelectedId(null)}
           onNext={() => (detail ? goNextCheck({ lat: detail.lat, lng: detail.lng }) : goNextCheck())}
           onChanged={async (d, action) => {
@@ -1681,6 +1764,41 @@ function ReportForm({
 
 type SheetAction = "verify" | "fixed" | "photo" | "repaired" | "vote" | "other";
 
+function EmailMe({ mail }: { mail: { on: boolean; saved: string; send: (email: string) => Promise<boolean> } }) {
+  const [open, setOpen] = useState(false);
+  const [email, setEmail] = useState(mail.saved);
+  const [busy, setBusy] = useState(false);
+  if (mail.on)
+    return (
+      <p className="mail-on">
+        <Icon name="check" size={15} /> Emailing you when this changes
+      </p>
+    );
+  const go = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!email.trim()) return setOpen(true);
+    setBusy(true);
+    const ok = await mail.send(email.trim());
+    setBusy(false);
+    if (ok) setOpen(false);
+  };
+  if (!open)
+    return (
+      <button className="mail-btn" disabled={busy} onClick={() => (mail.saved ? go() : setOpen(true))}>
+        <Icon name="alert" size={15} /> {busy ? "Signing you up…" : "Email me when this changes"}
+      </button>
+    );
+  return (
+    <form className="mail-form" onSubmit={go}>
+      <input type="email" required autoFocus placeholder="you@email.com" value={email} onChange={(e) => setEmail(e.target.value)} aria-label="Your email" />
+      <button className="cta small" disabled={busy}>
+        {busy ? "…" : "Send me updates"}
+      </button>
+      <small>Only updates on this pothole. One tap to stop. No account.</small>
+    </form>
+  );
+}
+
 function MissionSheet({
   detail,
   hood,
@@ -1688,6 +1806,7 @@ function MissionSheet({
   inLineCount,
   following,
   onFollow,
+  mail,
   onClose,
   onNext,
   onChanged,
@@ -1699,6 +1818,7 @@ function MissionSheet({
   inLineCount: number;
   following: boolean;
   onFollow: () => void;
+  mail: { on: boolean; saved: string; send: (email: string) => Promise<boolean> } | null;
   onClose: () => void;
   onNext: () => void;
   onChanged: (d: PotholeDetail, action: SheetAction) => void;
@@ -1811,6 +1931,7 @@ function MissionSheet({
           <Icon name="share" size={15} /> Share
         </button>
       </div>
+      {mail && !repaired && <EmailMe key={d.id} mail={mail} />}
       <p className="sub">
         {city
           ? `City work order${d.ticketNumber ? ` ${d.ticketNumber}` : ""} · ${neverChecked ? "awaiting first verification" : `${d.stillThereCount} neighbor check${d.stillThereCount === 1 ? "" : "s"}`}`

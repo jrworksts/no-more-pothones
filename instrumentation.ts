@@ -1,8 +1,16 @@
-/** Runs once when the server starts: keeps potholes from the city's work-order feed in sync. */
+/** Runs once when the server starts: city work-order sync and email alerts for followed potholes. */
 export async function register() {
-  if (process.env.NEXT_RUNTIME !== "nodejs" || process.env.CITY_SYNC === "off") return;
-  const { syncCityWorkOrders } = await import("./lib/citySync");
-  const hours = Number(process.env.CITY_SYNC_HOURS) || 6;
-  setTimeout(() => syncCityWorkOrders(), 20_000);
-  setInterval(() => syncCityWorkOrders(), hours * 3600_000);
+  if (process.env.NEXT_RUNTIME !== "nodejs") return;
+  if (process.env.CITY_SYNC !== "off") {
+    const { syncCityWorkOrders } = await import("./lib/citySync");
+    const hours = Number(process.env.CITY_SYNC_HOURS) || 6;
+    setTimeout(() => syncCityWorkOrders(), 20_000);
+    setInterval(() => syncCityWorkOrders(), hours * 3600_000);
+  }
+  if (process.env.ALERTS !== "off") {
+    const { runAlerts } = await import("./lib/alerts");
+    const run = () => runAlerts().catch((e) => console.error("[alerts]", e));
+    setTimeout(run, 60_000);
+    setInterval(run, (Number(process.env.ALERTS_MINUTES) || 10) * 60_000);
+  }
 }
