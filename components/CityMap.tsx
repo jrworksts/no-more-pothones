@@ -58,8 +58,34 @@ export default function CityMap(props: Props) {
   propsRef.current = props;
   const [credits, setCredits] = useState("");
   const [ready, setReady] = useState(false);
-  const tilesetRef = useRef<{ options: { maximumScreenSpaceError?: number } } | null>(null);
+  const tilesetRef = useRef<{ options: { maximumScreenSpaceError?: number }; isLoaded?: () => boolean } | null>(null);
   const flewIn = useRef(false);
+  // Cover the map until Google's 3D city is sharp, so nobody sees the placeholder buildings or the
+  // blurry first tiles. A shared pothole link (?p=) also waits until the camera has jumped there.
+  const [veil, setVeil] = useState(() => props.mode === "photoreal" && HAS_GOOGLE_3D);
+  const veilRef = useRef(veil);
+  const pendingJump = useRef(typeof window !== "undefined" && Boolean(new URLSearchParams(window.location.search).get("p")));
+  const settleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dropVeil = () => {
+    if (!veilRef.current) return;
+    veilRef.current = false;
+    setVeil(false);
+  };
+  const checkSharp = () => {
+    if (!veilRef.current || pendingJump.current) return;
+    if (settleTimer.current) clearTimeout(settleTimer.current);
+    // Recheck after a beat: a finished batch is often followed by the next, sharper one.
+    settleTimer.current = setTimeout(() => {
+      const map = mapRef.current;
+      if (tilesetRef.current?.isLoaded?.() && map && !map.isMoving()) dropVeil();
+    }, 500);
+  };
+  useEffect(() => {
+    if (!veil) return;
+    const t = setTimeout(dropVeil, 9000); // never hold the map hostage on a slow connection
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Create the map once, with a fly-in from the Gulf over the bay to downtown.
   useEffect(() => {
@@ -94,6 +120,7 @@ export default function CityMap(props: Props) {
 
     map.on("load", () => {
       add3dBuildings(map);
+      setPlaceholderBuildings(map, !(propsRef.current.mode === "photoreal" && HAS_GOOGLE_3D));
       setReady(true);
     });
 
@@ -126,6 +153,13 @@ export default function CityMap(props: Props) {
   // Fly to a requested place (search result, deep link, new report).
   useEffect(() => {
     if (!props.flyTo || !mapRef.current) return;
+    if (pendingJump.current) {
+      // A shared link: go straight there so the 3D tiles load once, sharp, behind the cover.
+      pendingJump.current = false;
+      mapRef.current.jumpTo({ center: [props.flyTo.lng, props.flyTo.lat], zoom: 17.2, pitch: 60, bearing: mapRef.current.getBearing() });
+      checkSharp();
+      return;
+    }
     mapRef.current.flyTo({
       center: [props.flyTo.lng, props.flyTo.lat],
       zoom: Math.max(mapRef.current.getZoom(), 17),
@@ -156,8 +190,9 @@ export default function CityMap(props: Props) {
             fetch: { headers: { "X-GOOG-API-KEY": GOOGLE_KEY } },
             tileset: { maximumScreenSpaceError: sseStill() },
           },
+          onTileLoad: () => checkSharp(),
           onTilesetLoad: (tileset) => {
-            tilesetRef.current = tileset as unknown as { options: { maximumScreenSpaceError?: number } };
+            tilesetRef.current = tileset as unknown as { options: { maximumScreenSpaceError?: number }; isLoaded: () => boolean };
             tileset.options.onTraversalComplete = (selected) => {
               const set = new Set<string>();
               selected.forEach((t) => {
@@ -298,9 +333,19 @@ export default function CityMap(props: Props) {
     });
   }, [props.potholes, props.selectedId, props.mode, props.draftPin, props.showBlocks, ready]);
 
+  // Placeholder buildings only show in the plain street map; under Google 3D they just flash first.
+  useEffect(() => {
+    if (mapRef.current && ready) setPlaceholderBuildings(mapRef.current, !(props.mode === "photoreal" && HAS_GOOGLE_3D));
+  }, [props.mode, ready]);
+
   return (
     <>
       <div ref={container} className="map" />
+      <div className={`map-veil ${veil ? "" : "gone"}`} aria-hidden={!veil}>
+        <span className="map-veil-msg">
+          <i className="spinner" /> Loading Corpus Christi in 3D
+        </span>
+      </div>
       {props.mode === "photoreal" && HAS_GOOGLE_3D && (
         <div className="google-credit">
           <img src="https://www.gstatic.com/images/branding/googlelogo/2x/googlelogo_light_color_68x28dp.png" alt="Google" height={14} />
@@ -309,6 +354,12 @@ export default function CityMap(props: Props) {
       )}
     </>
   );
+}
+
+function setPlaceholderBuildings(map: MlMap, on: boolean) {
+  for (const l of map.getStyle().layers) {
+    if (l.type === "fill-extrusion") map.setLayoutProperty(l.id, "visibility", on ? "visible" : "none");
+  }
 }
 
 /** Make sure buildings are extruded in 3D, whatever the base style ships with. */
