@@ -109,6 +109,7 @@ export default function Admin() {
           </button>
         </div>
       </div>
+      <LaunchStats token={token} />
       <div className="tabs">
         {TABS.map((t) => {
           const n = t.id === tab ? rows.length : undefined;
@@ -294,5 +295,101 @@ function AdminCard({ p, token, onChanged }: { p: PotholeSummary; token: string; 
         </div>
       </div>
     </div>
+  );
+}
+
+interface Summary {
+  days: number;
+  visitors: number;
+  returned: number;
+  acted: number;
+  daily: { day: string; visitors: number; new: number; returning: number }[];
+  sources: { source: string; visitors: number; returned: number; acted: number }[];
+  funnel: { event: string; visitors: number }[];
+}
+
+const pct = (n: number, d: number) => (d ? `${Math.round((n / d) * 100)}%` : "–");
+const FUNNEL_LABEL: Record<string, string> = {
+  visit: "Opened the site",
+  start: "Tapped Get started",
+  explained: "Finished the walkthrough",
+  find_street: "Searched their street",
+  vote: "Voted",
+  check: "Checked a pothole",
+  report: "Reported a pothole",
+  photo: "Added a photo",
+  share: "Shared",
+  follow: "Followed a pothole",
+};
+
+/** Launch test numbers: do people come back, and which ad brought them. */
+function LaunchStats({ token }: { token: string }) {
+  const [days, setDays] = useState(14);
+  const [s, setS] = useState<Summary | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    api<Summary>(`/api/admin/analytics?days=${days}`, { headers: { authorization: `Bearer ${token}` } })
+      .then(setS)
+      .catch((e) => setError((e as Error).message));
+  }, [token, days]);
+  if (error) return <p className="error small">Visit stats: {error}</p>;
+  if (!s) return <p className="muted small">Loading visit stats…</p>;
+  return (
+    <details className="launch-stats" open>
+      <summary>
+        <strong>Launch test</strong>{" "}
+        <span className="muted small">
+          {s.visitors} people · {pct(s.returned, s.visitors)} came back on another day · {pct(s.acted, s.visitors)} did
+          something (vote, check, report or photo)
+        </span>
+      </summary>
+      <div className="row" style={{ gap: 8, margin: "8px 0" }}>
+        {[7, 14, 30].map((d) => (
+          <button key={d} className={`ghost ${d === days ? "on" : ""}`} onClick={() => setDays(d)}>
+            Last {d} days
+          </button>
+        ))}
+      </div>
+      <p className="muted small">
+        Counted on this site only: no ad trackers, no IP addresses. One browser counts as one person, and each action is
+        counted once per person per day.
+      </p>
+      <h3>Where people came from</h3>
+      <table className="stats-table">
+        <thead>
+          <tr><th>Source</th><th>People</th><th>Came back</th><th>Did something</th></tr>
+        </thead>
+        <tbody>
+          {s.sources.map((r) => (
+            <tr key={r.source}>
+              <td>{r.source}</td><td>{r.visitors}</td><td>{r.returned} ({pct(r.returned, r.visitors)})</td><td>{r.acted} ({pct(r.acted, r.visitors)})</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <h3>What they did</h3>
+      <table className="stats-table">
+        <tbody>
+          {s.funnel.map((f) => (
+            <tr key={f.event}>
+              <td>{FUNNEL_LABEL[f.event] ?? f.event}</td><td>{f.visitors}</td><td>{pct(f.visitors, s.visitors)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <h3>By day</h3>
+      <table className="stats-table">
+        <thead>
+          <tr><th>Day</th><th>People</th><th>New</th><th>Returning</th></tr>
+        </thead>
+        <tbody>
+          {s.daily.map((d) => (
+            <tr key={d.day}>
+              <td>{d.day}</td><td>{d.visitors}</td><td>{d.new}</td><td>{d.returning}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </details>
   );
 }
