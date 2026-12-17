@@ -461,3 +461,11 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--purple); ou
 .landing-ticker b { color: var(--orange); font-size: 16px; }
 .landing .mission-line { font-size: 22px; line-height: 1.25; }
 @media (max-width: 900px) { .landing .mission-line { font-size: 19px; } }
+
+/* Opening clip: plays once, fades to the still, then the words come on. */
+.landing-clip { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 65% 50%; z-index: 1; transition: opacity .8s ease; cursor: pointer; }
+.landing-clip.done { pointer-events: none; }
+.landing-shade { z-index: 2; transition: opacity 1s ease; }
+.landing-shade.hold { opacity: 0; }
+.landing-copy { z-index: 3; transition: opacity .9s ease .2s, transform .9s ease .2s; }
+.landing-copy.hold { opacity: 0; transform: translateY(16px); pointer-events: none; }

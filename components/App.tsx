@@ -48,6 +48,9 @@ import type { MapMode } from "./CityMap";
 
 const CityMap = dynamic(() => import("./CityMap"), { ssr: false, loading: () => <div className="map" /> });
 const HAS_GOOGLE_3D = Boolean(process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY);
+/** Opening clip; empty string turns it off. */
+const INTRO_VIDEO =
+  "https://d8j0ntlcm91z4.cloudfront.net/user_30cCjJCkTzlG527Z8esr6wNSE2f/hf_20261217_154716_cee6043e-e4e5-426a-b9dc-d45b68269f4c.mp4";
 
 type Draft = { lat: number; lng: number; street: string };
 type Tab = "map" | "missions" | "crews" | "impact" | "mine" | "near";
@@ -601,6 +604,26 @@ function Landing({
   onReport: () => void;
 }) {
   const [leaving, setLeaving] = useState(false);
+  // Opening clip plays once (car hits the pothole), ends on the still art, then the words come on.
+  const [played, setPlayed] = useState(!INTRO_VIDEO);
+  const vid = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    if (played) return;
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    let seen = false;
+    try {
+      seen = sessionStorage.getItem("nmp_clip") === "1";
+    } catch {}
+    if (reduce || seen) return setPlayed(true);
+    const t = setTimeout(() => setPlayed(true), 9000); // never hold the page hostage
+    return () => clearTimeout(t);
+  }, [played]);
+  const finishClip = () => {
+    setPlayed(true);
+    try {
+      sessionStorage.setItem("nmp_clip", "1");
+    } catch {}
+  };
   const go = (fn: () => void) => () => {
     setLeaving(true);
     setTimeout(fn, 450);
@@ -611,8 +634,22 @@ function Landing({
         <source media="(max-aspect-ratio: 4/5)" srcSet="/art/shoreline-hd-portrait.jpg" />
         <img src="/art/shoreline-hd.jpg" alt="" className="landing-art" />
       </picture>
-      <div className="landing-shade" />
-      <div className="landing-copy">
+      {INTRO_VIDEO && (
+        <video
+          ref={vid}
+          className={`landing-clip ${played ? "done" : ""}`}
+          src={INTRO_VIDEO}
+          muted
+          autoPlay
+          playsInline
+          preload="auto"
+          onEnded={finishClip}
+          onError={finishClip}
+          onClick={finishClip}
+        />
+      )}
+      <div className={`landing-shade ${played ? "" : "hold"}`} />
+      <div className={`landing-copy ${played ? "" : "hold"}`}>
         <div className="place">
           <Slashes /> Corpus Christi / Texas
         </div>
