@@ -24,7 +24,7 @@ const BAY_START = { center: [-97.355, 27.81] as [number, number], zoom: 12.6, pi
 const PIN_HEIGHT = 32; // metres
 /** Google 3D tile detail: coarser while the camera moves, sharper once it settles. */
 const SSE_MOVING = 24;
-const sseStill = () => (window.matchMedia("(max-width: 760px)").matches ? 10 : 6);
+const sseStill = () => (window.matchMedia("(max-width: 760px)").matches ? 10 : 8);
 
 export type MapMode = "photoreal" | "map";
 
@@ -160,7 +160,15 @@ export default function CityMap(props: Props) {
       pendingJump.current = false;
       mapRef.current.jumpTo({ center: [props.flyTo.lng, props.flyTo.lat], zoom: 17.2, pitch: 52, bearing: mapRef.current.getBearing() });
       setJumped(Date.now()); // start loading Google tiles only now, for this spot
-      setTimeout(dropVeil, 3500); // the area around the pothole is sharp by now; the horizon can finish in view
+      // Reveal once every tile for this view has arrived (checked a few times a second), or after 7 s.
+      const started = Date.now();
+      const poll = setInterval(() => {
+        const done = tilesetRef.current?.isLoaded?.() && Date.now() - started > 800;
+        if (done || Date.now() - started > 7000 || !veilRef.current) {
+          clearInterval(poll);
+          dropVeil();
+        }
+      }, 200);
       return;
     }
     mapRef.current.flyTo({
