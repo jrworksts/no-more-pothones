@@ -22,8 +22,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" className={`${display.variable} ${ui.variable}`}>
       <head>
-        <link rel="preload" as="image" href="/art/shoreline-sunset.jpg" media="(min-aspect-ratio: 4/5)" />
-        <link rel="preload" as="image" href="/art/shoreline-sunset-portrait.jpg" media="(max-aspect-ratio: 4/5)" />
+        <link rel="preload" as="image" href="/art/shoreline-hd.jpg" media="(min-aspect-ratio: 4/5)" />
+        <link rel="preload" as="image" href="/art/shoreline-hd-portrait.jpg" media="(max-aspect-ratio: 4/5)" />
       </head>
       <body>{children}</body>
     </html>

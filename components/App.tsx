@@ -436,8 +436,8 @@ function Landing({
   return (
     <section className={`landing ${leaving ? "leaving" : ""}`}>
       <picture>
-        <source media="(max-aspect-ratio: 4/5)" srcSet="/art/shoreline-sunset-portrait.jpg" />
-        <img src="/art/shoreline-sunset.jpg" alt="" className="landing-art" />
+        <source media="(max-aspect-ratio: 4/5)" srcSet="/art/shoreline-hd-portrait.jpg" />
+        <img src="/art/shoreline-hd.jpg" alt="" className="landing-art" />
       </picture>
       <div className="landing-shade" />
       <div className="landing-copy">
