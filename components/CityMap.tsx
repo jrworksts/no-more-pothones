@@ -74,15 +74,16 @@ export default function CityMap(props: Props) {
   const checkSharp = () => {
     if (!veilRef.current || pendingJump.current) return;
     if (settleTimer.current) clearTimeout(settleTimer.current);
-    // Recheck after a beat: a finished batch is often followed by the next, sharper one.
+    // Reveal once tiles stop arriving for a moment: the view in front of the camera is done.
     settleTimer.current = setTimeout(() => {
       const map = mapRef.current;
-      if (tilesetRef.current?.isLoaded?.() && map && !map.isMoving()) dropVeil();
-    }, 500);
+      if (map && !map.isMoving()) dropVeil();
+      else checkSharp();
+    }, tilesetRef.current?.isLoaded?.() ? 250 : 900);
   };
   useEffect(() => {
     if (!veil) return;
-    const t = setTimeout(dropVeil, 9000); // never hold the map hostage on a slow connection
+    const t = setTimeout(dropVeil, 7000); // never hold the map hostage on a slow connection
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
