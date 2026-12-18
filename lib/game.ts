@@ -8,7 +8,7 @@ import { NEIGHBORHOODS, PotholeSummary, STALE_DAYS, distanceMeters, needsVerific
  * keeps the XP honest until accounts arrive.
  * ------------------------------------------------------------------ */
 
-export const XP = { verify: 50, report: 100, quick: 50, photo: 75, repair: 150, vote: 10, install: 100, alerts: 25 } as const;
+export const XP = { verify: 50, report: 100, quick: 50, photo: 75, repair: 150, fixPhoto: 150, fixQuick: 15, vote: 10, install: 100, alerts: 25 } as const;
 export type XpAction = keyof typeof XP;
 
 export const RANKS = [

@@ -60,7 +60,7 @@ export interface Store {
   /** How many reports of this kind a device made in the last `hours`. */
   recentReports(device: string, kind: ReportKind, hours: number): Promise<number>;
   /** True when the device uploaded a (not rejected) photo of this kind on the pothole within `hours`. */
-  hasRecentPhoto(potholeId: number, device: string, kind: PhotoKind, hours: number): Promise<boolean>;
+  hasRecentPhoto(potholeId: number, device: string, kind: PhotoKind, hours: number, approvedOnly?: boolean): Promise<boolean>;
   adminUpdate(potholeId: number, u: AdminUpdate): Promise<void>;
   stats(): Promise<Stats>;
   /** Potholes whose road owner hasn't been looked up yet. */
@@ -351,8 +351,24 @@ class JsonStore implements Store {
   reviewPhoto(photoId: number, review: PhotoReview) {
     return this.write((db) => {
       const f = db.photos.find((x) => x.id === photoId);
-      if (f) f.review = review;
+      if (!f) return;
+      f.review = review;
+      this.afterPhotoVerdict(db, f);
     });
+  }
+
+  /** A fixed mark backed by an approved "after" photo turns the pothole green right away; a rejected photo takes the mark back. */
+  private afterPhotoVerdict(db: JsonDb, f: JsonDb["photos"][number]) {
+    if (f.kind !== "after") return;
+    const mark = (r: JsonDb["reports"][number]) => r.potholeId === f.potholeId && r.device === f.device && r.kind === "fixed";
+    if (f.review === "rejected") db.reports = db.reports.filter((r) => !mark(r));
+    if (f.review === "ok" && db.reports.some(mark)) {
+      const p = db.potholes.find((x) => x.id === f.potholeId);
+      if (p && p.status !== "repaired") {
+        p.status = "repaired";
+        p.repairedAt = new Date().toISOString();
+      }
+    }
   }
 
   async recentReports(device: string, kind: ReportKind, hours: number) {
@@ -361,11 +377,12 @@ class JsonStore implements Store {
     return db.reports.filter((r) => r.device === device && r.kind === kind && Date.parse(r.createdAt) >= since).length;
   }
 
-  async hasRecentPhoto(potholeId: number, device: string, kind: PhotoKind, hours: number) {
+  async hasRecentPhoto(potholeId: number, device: string, kind: PhotoKind, hours: number, approvedOnly = false) {
     const db = await this.load();
     const since = Date.now() - hours * 3600_000;
     return db.photos.some(
-      (f) => f.potholeId === potholeId && f.device === device && f.kind === kind && f.review !== "rejected" && Date.parse(f.createdAt) >= since,
+      (f) =>
+        f.potholeId === potholeId && f.device === device && f.kind === kind && (approvedOnly ? f.review === "ok" : f.review !== "rejected") && Date.parse(f.createdAt) >= since,
     );
   }
 
@@ -389,10 +406,10 @@ class JsonStore implements Store {
       const f = db.photos.find((x) => x.id === photoId);
       if (!f) return;
       f.aiNote = note;
-      if (review && (f.review ?? "pending") === "pending") f.review = review;
-      // A rejected "after" photo takes back that device's "fixed" mark.
-      if (review === "rejected" && f.kind === "after")
-        db.reports = db.reports.filter((r) => !(r.potholeId === f.potholeId && r.device === f.device && r.kind === "fixed"));
+      if (review && (f.review ?? "pending") === "pending") {
+        f.review = review;
+        this.afterPhotoVerdict(db, f);
+      }
     });
   }
 
@@ -727,7 +744,22 @@ class PgStore implements Store {
   }
 
   async reviewPhoto(photoId: number, review: PhotoReview) {
-    await this.q("update photos set review = $2 where id = $1", [photoId, review]);
+    const [f] = await this.q("update photos set review = $2 where id = $1 returning pothole_id, device, kind, review", [photoId, review]);
+    if (f) await this.afterPhotoVerdict(f);
+  }
+
+  /** A fixed mark backed by an approved "after" photo turns the pothole green right away; a rejected photo takes the mark back. */
+  private async afterPhotoVerdict(f: Record<string, unknown>) {
+    if (f.kind !== "after") return;
+    if (f.review === "rejected")
+      await this.q("delete from reports where pothole_id = $1 and device = $2 and kind = 'fixed'", [f.pothole_id, f.device]);
+    if (f.review === "ok")
+      await this.q(
+        `update potholes set status = 'repaired', repaired_at = now()
+         where id = $1 and status <> 'repaired'
+           and exists (select 1 from reports where pothole_id = $1 and device = $2 and kind = 'fixed')`,
+        [f.pothole_id, f.device],
+      );
   }
 
   async recentReports(device: string, kind: ReportKind, hours: number) {
@@ -738,9 +770,9 @@ class PgStore implements Store {
     return r.n as number;
   }
 
-  async hasRecentPhoto(potholeId: number, device: string, kind: PhotoKind, hours: number) {
+  async hasRecentPhoto(potholeId: number, device: string, kind: PhotoKind, hours: number, approvedOnly = false) {
     const rows = await this.q(
-      "select 1 from photos where pothole_id = $1 and device = $2 and kind = $3 and review <> 'rejected' and created_at > now() - make_interval(hours => $4) limit 1",
+      `select 1 from photos where pothole_id = $1 and device = $2 and kind = $3 and ${approvedOnly ? "review = 'ok'" : "review <> 'rejected'"} and created_at > now() - make_interval(hours => $4) limit 1`,
       [potholeId, device, kind, hours],
     );
     return rows.length > 0;
@@ -767,9 +799,7 @@ class PgStore implements Store {
       "update photos set ai_note = $2, review = case when $3::text is not null and review = 'pending' then $3::text else review end where id = $1 returning pothole_id, device, kind, review",
       [photoId, note, review],
     );
-    // A rejected "after" photo takes back that device's "fixed" mark.
-    if (f && f.review === "rejected" && f.kind === "after")
-      await this.q("delete from reports where pothole_id = $1 and device = $2 and kind = 'fixed'", [f.pothole_id, f.device]);
+    if (f && review) await this.afterPhotoVerdict(f);
   }
 
   async deletePothole(potholeId: number) {

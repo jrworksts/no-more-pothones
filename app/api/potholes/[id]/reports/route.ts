@@ -26,5 +26,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (kind === "still_there" && !before.mine.stillThere && (await store.recentReports(device.id, "still_there", 24)) >= CHECKS_PER_DAY)
     return bad(`That's ${CHECKS_PER_DAY} checks today. Nice work! Come back tomorrow for more.`, 429);
   await store.addReport(id, kind, device.id);
+  // Photo already passed the check (it usually finishes after this request): green right away.
+  if (kind === "fixed" && before.status !== "repaired" && (await store.hasRecentPhoto(id, device.id, "after", 2, true)))
+    await store.adminUpdate(id, { status: "repaired" });
   return withDevice(json(await store.get(id, device.id)), device);
 }

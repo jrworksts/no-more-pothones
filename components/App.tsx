@@ -1145,10 +1145,10 @@ export default function App() {
             if (action === "verify" || action === "fixed")
               updatePlayer((p) => follow(markChecked(p, d.id), d));
             if (action === "verify") return celebrate("verify", "Mission complete", d.id, "check");
-            if (action === "fixed") return celebrate("verify", `Repair reported. ${REPAIR_THRESHOLD} neighbors turn it green`, d.id, "check");
+            if (action === "fixed") return celebrate("fixPhoto", "Fix proof sent. It turns green as soon as the photo check passes", d.id, "check");
             if (action === "fixed_nophoto") {
               updatePlayer((p) => follow(markChecked(p, d.id), d));
-              say(`Marked fixed. No points without a photo, but it counts toward the ${REPAIR_THRESHOLD} neighbors.`);
+              return celebrate("fixQuick", `Marked fixed. ${REPAIR_THRESHOLD} neighbors turn it green, or snap a photo next time for +${XP.fixPhoto} XP`, d.id, "check");
             }
             if (action === "photo") return celebrate("photo", "Evidence added", d.id, "report");
             if (action === "repaired") return celebrate("repair", "One down, Corpus", d.id);
@@ -2917,10 +2917,10 @@ function MissionSheet({
           {fixAsk && !d.mine.fixed && (
             <div className="fix-ask">
               <button className="cta small" disabled={busy} onClick={snapFix}>
-                <Icon name="camera" size={16} /> Snap the fixed spot <b>+{XP.verify} XP</b>
+                <Icon name="camera" size={16} /> Snap the fixed spot <b>+{XP.fixPhoto} XP</b>
               </button>
               <button className="text-btn" disabled={busy} onClick={fixedHere}>
-                Can&apos;t get a photo? I&apos;m right here (no points)
+                Can&apos;t get a photo? I&apos;m right here (+{XP.fixQuick} XP)
               </button>
             </div>
           )}
