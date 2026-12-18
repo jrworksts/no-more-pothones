@@ -1105,8 +1105,8 @@ function walkthrough(stats: Stats | null) {
     },
     {
       kicker: "How you play",
-      title: "Check it. Vote it. Report it.",
-      body: "Tap a pothole to say if it's still there, vote to move it up the fix-first list, or report a new one with a photo. Every move earns XP for your neighborhood crew.",
+      title: "Report a hole. Get points and prizes.",
+      body: "If you report a pothole, you get points and prizes. The potholes that get voted on the most are the ones that get fixed first.",
       icon: "thumb",
     },
     {
