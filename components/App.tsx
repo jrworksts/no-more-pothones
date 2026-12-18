@@ -1104,12 +1104,6 @@ function walkthrough(stats: Stats | null) {
       icon: "flame",
     },
     {
-      kicker: "The map",
-      title: "Every street is a block. Turn yours green.",
-      body: "Purple blocks need someone to check them. Orange blocks have a confirmed pothole. Green blocks are clear. Gold blocks have had 3 or more fixed.",
-      icon: "pin",
-    },
-    {
       kicker: "How you play",
       title: "Check it. Vote it. Report it.",
       body: "Tap a pothole to say if it's still there, vote to move it up the fix-first list, or report a new one with a photo. Every move earns XP for your neighborhood crew.",
