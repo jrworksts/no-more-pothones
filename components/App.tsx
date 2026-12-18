@@ -158,6 +158,19 @@ export default function App() {
   };
 
   useEffect(() => {
+    // Start-over link: nomorepotholescc.com/?reset=1 wipes this phone's progress and replays the intro.
+    if (new URLSearchParams(window.location.search).get("reset") === "1") {
+      try {
+        Object.keys(localStorage)
+          .filter((k) => k.startsWith("nmp_"))
+          .forEach((k) => localStorage.removeItem(k));
+        sessionStorage.clear();
+      } catch {}
+      fetch("/api/reset", { method: "POST" })
+        .catch(() => {})
+        .finally(() => window.location.replace("/"));
+      return;
+    }
     rememberSource();
     track("visit");
     initPwa();
