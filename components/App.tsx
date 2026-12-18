@@ -51,6 +51,8 @@ import {
   FOUNDING_SCOUT,
   finishStarter,
   nextStarter,
+  setStarterDevice,
+  skipStarter,
 } from "@/lib/game";
 import { BEACON_GLYPH, GLYPH } from "@/lib/icons";
 import { buzz, burst, flyXp, isMuted, setMuted, sfx, shockwave, tapPoint, trackTaps } from "@/lib/fx";
@@ -159,6 +161,7 @@ export default function App() {
     rememberSource();
     track("visit");
     initPwa();
+    setStarterDevice(isPhone());
     setPlayer(loadPlayer());
     setLoaded(true);
     const deep = Number(new URLSearchParams(window.location.search).get("p")) > 0;
@@ -277,11 +280,28 @@ export default function App() {
     if (player.badges.includes("installed")) return;
     track("installed");
     grantBadge("installed", XP.install, "install");
+    const wasMission = !player.starter.includes("install") && STARTER.some((m) => m.key === "install");
+    updatePlayer((p) => finishStarter(p, "install"));
     flyXp(XP.install);
     burst("#FF7800");
     sfx("fanfare");
     buzz(40);
-    say(`📲 App unlocked! +${XP.install} XP. Your potholes are one tap away now.`);
+    say(
+      wasMission
+        ? `📲 Mission complete! +${XP.install} XP. Next up: add a pothole next time you're out.`
+        : `📲 App unlocked! +${XP.install} XP. Your potholes are one tap away now.`,
+    );
+  };
+  // Installed before this mission existed: count it.
+  useEffect(() => {
+    if (loaded && player.badges.includes("installed") && !player.starter.includes("install")) updatePlayer((p) => finishStarter(p, "install"));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, player.badges.length]);
+  const skipMission = (key: StarterKey) => {
+    track(`skip_${key}`);
+    updatePlayer((p) => skipStarter(p, key));
+    sfx("tap");
+    say(key === "install" ? "Skipped. You can still add the app later for +100 XP." : "Mission skipped. On to the next one.");
   };
   const turnOnAlerts = async () => {
     const r = await enablePush(Object.keys(player.follows).map(Number)).catch(() => "unsupported" as const);
@@ -764,7 +784,7 @@ export default function App() {
   const showAlerts =
     loaded && !nextStarter(player) && !showInstall && pushSupported() && pushPermission() === "default" && !player.badges.includes("alerts") && !skipped("alerts");
   // iPhone apps on the home screen start with empty storage: put progress in the URL they'll save.
-  const carryKey = showInstall && platform() === "ios" ? `${player.xp}|${player.badges.length}|${followKey}` : "";
+  const carryKey = (showInstall || nextStarter(player)?.key === "install") && platform() === "ios" ? `${player.xp}|${player.badges.length}|${followKey}` : "";
   useEffect(() => {
     if (!carryKey) return;
     try {
@@ -907,7 +927,13 @@ export default function App() {
       )}
 
       {!reporting && !selectedId && tab === "map" && nextStarter(player) && (
-        <StarterCard player={player} />
+        <StarterCard
+          player={player}
+          onSkip={skipMission}
+          onInstall={async () => {
+            if (await promptInstall()) grantInstall();
+          }}
+        />
       )}
 
       {!reporting && !selectedId && tab === "map" && showInstall && (
@@ -1532,16 +1558,32 @@ function Steps({ steps }: { steps: React.ReactNode[] }) {
 }
 
 function InstallCard({ onInstall, onSkip }: { onInstall: () => void; onSkip: () => void }) {
-  const os = platform();
   const oneTap = canPromptInstall();
   return (
     <BonusShell xp={XP.install} eyebrow="Unlock the app" title="Put Potholes on your home screen">
       {oneTap ? (
         <p className="quest-note">One tap and it lives next to your other apps. Installed players get pinged when their potholes get fixed.</p>
       ) : (
-        <Steps
-          steps={
-            os === "ios"
+        <Steps steps={installSteps()} />
+      )}
+      <div className="row quest-row">
+        {oneTap ? (
+          <button className="cta small quest-go" onClick={onInstall}>
+            📲 Install app
+          </button>
+        ) : (
+          <span className="muted small">🔔 Unlocks fix alerts</span>
+        )}
+        <button className="text-btn" onClick={onSkip}>
+          Maybe later
+        </button>
+      </div>
+    </BonusShell>
+  );
+}
+
+function installSteps(): React.ReactNode[] {
+  return platform() === "ios"
               ? [
                   <>
                     Tap the <b>Share</b> button <span className="ios-share" aria-hidden>⬆︎</span>
@@ -1559,24 +1601,7 @@ function InstallCard({ onInstall, onSkip }: { onInstall: () => void; onSkip: () 
                     Tap <b>Install app</b> or <b>Add to Home screen</b>
                   </>,
                   <>Open it from your home screen to collect <b>+{XP.install} XP</b></>,
-                ]
-          }
-        />
-      )}
-      <div className="row quest-row">
-        {oneTap ? (
-          <button className="cta small quest-go" onClick={onInstall}>
-            📲 Install app
-          </button>
-        ) : (
-          <span className="muted small">🔔 Unlocks fix alerts</span>
-        )}
-        <button className="text-btn" onClick={onSkip}>
-          Maybe later
-        </button>
-      </div>
-    </BonusShell>
-  );
+                ];
 }
 
 function AlertsCard({ onOn, onSkip }: { onOn: () => void; onSkip: () => void }) {
@@ -1613,11 +1638,13 @@ function StreakWin({ win, onClose }: { win: { days: number; xp: number }; onClos
   );
 }
 
-function StarterCard({ player }: { player: Player }) {
+function StarterCard({ player, onSkip, onInstall }: { player: Player; onSkip: (k: StarterKey) => void; onInstall: () => void }) {
   const cur = nextStarter(player);
   if (!cur) return null;
   const i = STARTER.findIndex((m) => m.key === cur.key);
   const last = i === STARTER.length - 1;
+  const install = cur.key === "install";
+  const oneTap = install && canPromptInstall();
   return (
     <div key={cur.key} className="mission-card starter-card quest glass clip">
       <div className="quest-top">
@@ -1625,7 +1652,7 @@ function StarterCard({ player }: { player: Player }) {
           Mission {i + 1} of {STARTER.length}
           <span className="quest-pips" aria-hidden>
             {STARTER.map((m, j) => (
-              <i key={m.key} className={j < i ? "done" : j === i ? "now" : ""} />
+              <i key={m.key} className={player.starter.includes(m.key) ? "done" : (player.skipped || []).includes(m.key) ? "skip" : j === i ? "now" : ""} />
             ))}
           </span>
         </span>
@@ -1633,15 +1660,29 @@ function StarterCard({ player }: { player: Player }) {
       </div>
       <span className="quest-eyebrow">{last ? "Your final mission" : `Your ${ORDINAL[i]} mission`}</span>
       <h3 className="quest-title display">{cur.title}</h3>
-      <ol className="quest-steps">
-        {cur.steps.map((st, j) => (
-          <li key={st} style={{ animationDelay: `${0.55 + j * 0.15}s` }}>
-            <span className="n">{j + 1}</span>
-            {st}
-          </li>
-        ))}
-      </ol>
-      {last && <small className="muted">Finish it to earn the Founding Scout badge.</small>}
+      {install ? (
+        oneTap ? (
+          <p className="quest-note">One tap and Potholes lives on your home screen. Installed players get pinged when their potholes get fixed.</p>
+        ) : (
+          <Steps steps={installSteps()} />
+        )
+      ) : (
+        <Steps steps={cur.steps} />
+      )}
+      <div className="row quest-row">
+        {oneTap ? (
+          <button className="cta small quest-go" onClick={onInstall}>
+            📲 Install app
+          </button>
+        ) : last && !(player.skipped || []).length ? (
+          <small className="muted">Finish it to earn the Founding Scout badge.</small>
+        ) : (
+          <span />
+        )}
+        <button className="text-btn skip-mission" onClick={() => onSkip(cur.key)}>
+          Skip mission
+        </button>
+      </div>
     </div>
   );
 }

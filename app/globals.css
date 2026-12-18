@@ -636,3 +636,5 @@ button { -webkit-tap-highlight-color: transparent; }
 @keyframes flame { from { transform: scale(1) rotate(-3deg); } to { transform: scale(1.08) rotate(3deg); } }
 @keyframes fadeIn { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .streak-win, .streak-burst, .streak-flame, .streak-xp { animation: none !important; } }
+.skip-mission { font-size: 13px; opacity: .75; }
+.quest-pips i.skip { background: rgba(255,245,223,.4); }

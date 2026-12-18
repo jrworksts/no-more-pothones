@@ -32,12 +32,15 @@ export interface Player {
   actions: number;
   /** Starter missions finished on this device (keys of STARTER). */
   starter: StarterKey[];
+  /** Starter missions the player chose to skip (no XP, can still do them later). */
+  skipped?: StarterKey[];
   badges: string[];
 }
 
 /* Starter missions: the first things a new player does, in order. */
-export type StarterKey = "vote" | "check" | "report";
-export const STARTER: { key: StarterKey; title: string; steps: string[]; xp: number }[] = [
+export type StarterKey = "vote" | "check" | "install" | "report";
+type Starter = { key: StarterKey; title: string; steps: string[]; xp: number };
+const ALL_STARTERS: Starter[] = [
   {
     key: "vote",
     title: "Vote for a pothole you want to see fixed first",
@@ -51,20 +54,35 @@ export const STARTER: { key: StarterKey; title: string; steps: string[]; xp: num
     xp: XP.verify,
   },
   {
+    // Phones only. The card shows iPhone or Android steps.
+    key: "install",
+    title: "Download the app",
+    steps: [],
+    xp: XP.install,
+  },
+  {
     key: "report",
     title: "Add a pothole",
     steps: ["Find a pothole you want fixed", "Park somewhere safe", "Press Report pothole below"],
     xp: XP.report,
   },
 ];
+/** The starter missions for this device (computers skip "Download the app"). */
+export let STARTER: Starter[] = ALL_STARTERS.filter((m) => m.key !== "install");
+export function setStarterDevice(phone: boolean) {
+  STARTER = phone ? ALL_STARTERS : ALL_STARTERS.filter((m) => m.key !== "install");
+}
 export const FOUNDING_SCOUT = "founding-scout";
-export const nextStarter = (p: Player) => STARTER.find((m) => !p.starter.includes(m.key)) ?? null;
+export const nextStarter = (p: Player) => STARTER.find((m) => !p.starter.includes(m.key) && !(p.skipped || []).includes(m.key)) ?? null;
 export function finishStarter(p: Player, key: StarterKey): Player {
   if (p.starter.includes(key)) return p;
   const starter = [...p.starter, key];
-  const badges = starter.length >= STARTER.length && !p.badges.includes(FOUNDING_SCOUT) ? [...p.badges, FOUNDING_SCOUT] : p.badges;
+  const all = STARTER.every((m) => starter.includes(m.key));
+  const badges = all && !p.badges.includes(FOUNDING_SCOUT) ? [...p.badges, FOUNDING_SCOUT] : p.badges;
   return { ...p, starter, badges };
 }
+export const skipStarter = (p: Player, key: StarterKey): Player =>
+  (p.skipped || []).includes(key) ? p : { ...p, skipped: [...(p.skipped || []), key] };
 
 const KEY = "nmp_player";
 export const newPlayer = (): Player => ({ xp: 0, checked: [], follows: {}, neighborhood: null, days: [], actions: 0, starter: [], badges: [] });
@@ -82,6 +100,7 @@ export function loadPlayer(): Player {
         days: p.days || [],
         actions: p.actions || 0,
         starter: Array.isArray(p.starter) ? p.starter : [],
+        skipped: Array.isArray(p.skipped) ? p.skipped : [],
         badges: Array.isArray(p.badges) ? p.badges : [],
       };
   } catch {}
