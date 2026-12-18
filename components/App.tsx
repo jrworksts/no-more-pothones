@@ -815,12 +815,27 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [carryKey]);
 
+  // Controls stay hidden during the intro cards, then fly in with the first mission.
+  const walkthrough = explainer || !!scanAsk;
+  const [reveal, setReveal] = useState(false);
+  const wasWalkthrough = useRef(false);
+  useEffect(() => {
+    if (walkthrough) wasWalkthrough.current = true;
+    else if (wasWalkthrough.current) {
+      wasWalkthrough.current = false;
+      setReveal(true);
+      setTimeout(() => sfx("coin"), 650);
+      const t = setTimeout(() => setReveal(false), 2600);
+      return () => clearTimeout(t);
+    }
+  }, [walkthrough]);
+
   const hood = player.neighborhood;
   const rank = rankOf(player.xp);
   const days = streak(player);
 
   return (
-    <div className={`app ${intro ? "in-intro" : ""}`}>
+    <div className={`app ${intro ? "in-intro" : ""} ${walkthrough ? "in-walkthrough" : ""} ${reveal ? "reveal" : ""}`}>
       <MapGuard>
         <CityMap
           potholes={shown}
