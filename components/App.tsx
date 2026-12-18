@@ -462,7 +462,7 @@ export default function App() {
         const m = BLOCK_META[after.color];
         if (before && before.color !== after.color) blockChanged = m.hex;
         if (!before || before.color !== after.color)
-          lines.push({ icon: "map", color: m.hex, text: `Your block is now ${after.color === "green" || after.color === "gold" ? "green" : m.label.toLowerCase()}.` });
+          lines.push({ icon: "map", color: m.hex, text: after.color === "green" || after.color === "gold" ? "Your block just turned green." : after.color === "check" ? "Your block now needs a check." : "Your block now has a confirmed pothole." });
         else if (after.color === "green" || after.color === "gold")
           lines.push({ icon: "map", color: m.hex, text: "Your block is green. Keep it that way." });
         else
@@ -541,6 +541,24 @@ export default function App() {
   const fixRef = useRef<Promise<{ lat: number; lng: number } | null> | null>(null);
   const [shot, setShot] = useState<File[] | null>(null);
   const [nudging, setNudging] = useState(false);
+  const camOpen = useRef(false);
+  useEffect(() => {
+    const el = camRef.current;
+    if (!el) return;
+    const cancel = () => {
+      if (!camOpen.current) return;
+      camOpen.current = false;
+      noShot();
+    };
+    // Browsers that fire "cancel" tell us directly; others we catch when the page gets focus back with no photo.
+    const back = () => setTimeout(() => camOpen.current && !el.files?.length && cancel(), 1200);
+    el.addEventListener("cancel", cancel);
+    window.addEventListener("focus", back);
+    return () => {
+      el.removeEventListener("cancel", cancel);
+      window.removeEventListener("focus", back);
+    };
+  });
   const getFix = () =>
     new Promise<{ lat: number; lng: number } | null>((res) => {
       if (!navigator.geolocation) return res(null);
@@ -568,17 +586,20 @@ export default function App() {
         })
         .catch(() => {});
       camRef.current.value = "";
+      camOpen.current = true;
       camRef.current.click();
       return;
     }
     setReporting(true);
   };
+  /** No photo (camera closed): still pin it where they are, and nudge them to add proof later. */
+  const noShot = () => onShot([]);
   const onShot = async (files: File[]) => {
-    if (!files.length) return;
-    track("camera_report");
+    camOpen.current = false;
+    track(files.length ? "camera_report" : "camera_skip");
     setShot(files.slice(0, 4));
     setReporting(true);
-    say("Got it. Pinning it to where you're standing…");
+    say(files.length ? "Got it. Pinning it to where you're standing…" : "No photo? No problem. Pinning it to where you're standing…");
     const fix = await (fixRef.current ?? getFix());
     fixRef.current = null;
     if (!fix) {
@@ -781,7 +802,7 @@ export default function App() {
         accept="image/*"
         capture="environment"
         hidden
-        onChange={(e) => onShot([...(e.target.files || [])])}
+        onChange={(e) => e.target.files?.length && onShot([...e.target.files])}
       />
 
       {reporting && draft && nudging && (
@@ -830,7 +851,7 @@ export default function App() {
             if (withPhoto) track("photo");
             cancelReport();
             setSelectedId(id);
-            await celebrate("report", withPhoto ? "Pothole on the map, with proof" : "Pothole on the map", id, "report");
+            await celebrate(withPhoto ? "report" : "quick", withPhoto ? "Pothole on the map, with proof" : "Pothole on the map. Add a photo later for +75 XP", id, "report");
             setTimeout(() => autoFollow(id), 0);
           }}
         />
@@ -1984,7 +2005,9 @@ function ReportForm({
     <aside className="sheet glass clip" hidden={hidden}>
       <div className="sheet-head">
         <div>
-          <span className="kicker orange">New report · +{XP.report} XP</span>
+          <span className="kicker orange">
+            New report · +{files.length ? XP.report : XP.quick} XP{files.length ? "" : ` (+${XP.report} with a photo)`}
+          </span>
           <h2 className="display">{street || "Report a pothole"}</h2>
         </div>
         <button className="icon-btn plain" onClick={onCancel} aria-label="Cancel">
@@ -2000,7 +2023,9 @@ function ReportForm({
 
       <label className="photo-drop">
         <Icon name="camera" size={26} />
-        <span>{files.length ? `${files.length} photo${files.length > 1 ? "s" : ""} ready` : "Add a photo"}</span>
+        <span>
+          {files.length ? `${files.length} photo${files.length > 1 ? "s" : ""} ready` : initialFiles ? "No photo yet. Add one now or later" : "Add a photo"}
+        </span>
         <input
           type="file"
           accept="image/*"
