@@ -368,6 +368,29 @@ export default function App() {
     fly(pl.lat, pl.lng);
   };
 
+  /** Zoom to the player's current location (only inside Corpus Christi). */
+  const locateMe = (then?: (here: Spot | null) => void) => {
+    if (!navigator.geolocation) return then?.(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const { latitude: lat, longitude: lng } = pos.coords;
+        const inCity = lng > -97.75 && lng < -97.1 && lat > 27.45 && lat < 27.95;
+        if (!inCity) {
+          say("You look outside Corpus Christi, so we kept the citywide view.");
+          return then?.(null);
+        }
+        track("locate");
+        const here = { label: "Near you", lat, lng };
+        setSpot(here);
+        setSearchOpen(false);
+        fly(lat, lng);
+        then?.(here);
+      },
+      () => then?.(null),
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 },
+    );
+  };
+
   const open = (p: PotholeSummary) => {
     setReporting(false);
     setDraft(null);
@@ -489,13 +512,13 @@ export default function App() {
   };
 
   /** Point the player at a starter mission. */
-  const runStarter = (key: StarterKey) => {
+  const runStarter = (key: StarterKey, here: Spot | null = spot) => {
     setPayoff(null);
     if (key === "vote") {
       setSelectedId(null);
-      if (spot) {
+      if (here) {
         setTab("near");
-        fly(spot.lat, spot.lng);
+        fly(here.lat, here.lng);
         say("Tap the pothole you hate most, then hit Vote to fix first.");
       } else {
         setTab("map");
@@ -592,6 +615,11 @@ export default function App() {
               <Icon name="flame" size={16} /> {days}<span className="label"> day streak</span>
             </div>
           )}
+          {!intro && (
+            <button className="glass mute-btn search-btn" aria-label="Find my street" onClick={() => setSearchOpen(true)}>
+              <Icon name="search" size={17} />
+            </button>
+          )}
           <button
             className="glass mute-btn"
             aria-label={muted ? "Turn sound on" : "Turn sound off"}
@@ -622,13 +650,34 @@ export default function App() {
       </header>
 
       {!intro && (
-        <AddressSearch
-          key={searchOpen ? "focus" : "idle"}
-          autoFocus={searchOpen}
-          className="top-search glass"
-          placeholder="Find an address or street"
-          onPick={findStreet}
-        />
+        <div className={`search-wrap ${searchOpen ? "open" : ""}`} onClick={() => setSearchOpen(false)}>
+          <div className="search-pop" onClick={(e) => e.stopPropagation()}>
+            <div className="search-pop-head">
+              <strong>Find my street</strong>
+              <button className="icon-btn" aria-label="Close" onClick={() => setSearchOpen(false)}>
+                ✕
+              </button>
+            </div>
+            <AddressSearch
+              key={searchOpen ? "focus" : "idle"}
+              autoFocus={searchOpen}
+              className="top-search glass"
+              placeholder="Find an address or street"
+              onPick={findStreet}
+            />
+            <button
+              className="text-btn locate-btn"
+              onClick={() =>
+                locateMe((here) => {
+                  if (!here) say("Couldn't get your location. Type your street instead.");
+                  else setTab("near");
+                })
+              }
+            >
+              <Icon name="pin" size={16} /> Use my location
+            </button>
+          </div>
+        </div>
       )}
 
       {HAS_GOOGLE_3D && !intro && (
@@ -785,7 +834,10 @@ export default function App() {
             try {
               localStorage.setItem("nmp_explained", "1");
             } catch {}
-            if (find) runStarter("vote");
+            locateMe((here) => {
+              if (find) runStarter("vote", here);
+              else if (here) say("Here's your neighborhood. Tap any pothole to see it.");
+            });
           }}
         />
       )}
@@ -1162,32 +1214,42 @@ function Explainer({ stats, onDone }: { stats: Stats | null; onDone: (find: bool
   );
 }
 
+const ORDINAL = ["first", "second", "third"];
+
 function StarterCard({ player, onGo }: { player: Player; onGo: (k: StarterKey) => void }) {
   const cur = nextStarter(player);
   if (!cur) return null;
+  const i = STARTER.findIndex((m) => m.key === cur.key);
+  const last = i === STARTER.length - 1;
   return (
-    <div className="mission-card starter-card glass clip">
-      <span className="kicker purple">
-        Starter missions · {player.starter.length} of {STARTER.length}
-      </span>
-      <ol className="starter-list">
-        {STARTER.map((m, i) => {
-          const done = player.starter.includes(m.key);
-          return (
-            <li key={m.key} className={done ? "done" : m.key === cur.key ? "now" : ""}>
-              <span className="n">{done ? <Icon name="check" size={14} /> : i + 1}</span>
-              {m.title}
-            </li>
-          );
-        })}
+    <div key={cur.key} className="mission-card starter-card quest glass clip">
+      <div className="quest-top">
+        <span className="kicker purple">
+          Mission {i + 1} of {STARTER.length}
+        </span>
+        <span className="quest-pips" aria-hidden>
+          {STARTER.map((m, j) => (
+            <i key={m.key} className={j < i ? "done" : j === i ? "now" : ""} />
+          ))}
+        </span>
+      </div>
+      <span className="quest-eyebrow">{last ? "Your final mission" : `Your ${ORDINAL[i]} mission`}</span>
+      <h3 className="quest-title display">{cur.title}</h3>
+      <ol className="quest-steps">
+        {cur.steps.map((st, j) => (
+          <li key={st} style={{ animationDelay: `${0.55 + j * 0.15}s` }}>
+            <span className="n">{j + 1}</span>
+            {st}
+          </li>
+        ))}
       </ol>
-      <p>{cur.hint}</p>
-      <div className="row">
-        <button className="cta small" onClick={() => onGo(cur.key)}>
+      <div className="row quest-row">
+        <span className="quest-xp">+{cur.xp} XP</span>
+        <button className="cta small quest-go" onClick={() => onGo(cur.key)}>
           {cur.go} <Icon name="arrow" />
         </button>
       </div>
-      <small className="muted">Finish all 3 to earn the Founding Scout badge.</small>
+      {last && <small className="muted">Finish it to earn the Founding Scout badge.</small>}
     </div>
   );
 }

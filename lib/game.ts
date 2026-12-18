@@ -37,24 +37,30 @@ export interface Player {
 
 /* Starter missions: the first things a new player does, in order. */
 export type StarterKey = "vote" | "check" | "report";
-export const STARTER: { key: StarterKey; title: string; hint: string; go: string }[] = [
+export const STARTER: { key: StarterKey; title: string; hint: string; go: string; steps: string[]; xp: number }[] = [
   {
     key: "vote",
     title: "Vote for the pothole you hate most",
     hint: "Find your street, tap the worst pothole on it, and vote it up the fix-first list.",
     go: "Find my street",
+    steps: ["Find your street", "Tap the worst pothole", "Hit Vote to fix first"],
+    xp: XP.vote,
   },
   {
     key: "check",
     title: "Confirm one you've driven past",
     hint: "Pick a purple pothole you've actually seen this week and tell us if it's still there.",
     go: "Show me one",
+    steps: ["Tap a purple pothole", "Seen it this week?", "Tell us if it's still there"],
+    xp: XP.verify,
   },
   {
     key: "report",
     title: "Add photo proof",
     hint: "Snap a photo of a pothole already on the map, or report a new one next time you're parked near it.",
     go: "Find one to photograph",
+    steps: ["Open a pothole near you", "Park somewhere safe", "Snap a photo"],
+    xp: XP.photo,
   },
 ];
 export const FOUNDING_SCOUT = "founding-scout";
