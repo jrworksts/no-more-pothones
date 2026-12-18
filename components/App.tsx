@@ -80,7 +80,7 @@ const HAS_GOOGLE_3D = Boolean(process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY);
 // Self-hosted copy of the Higgsfield "Option B" clip with the real skyline and new Harbor Bridge composited in.
 const INTRO_VIDEO = "/art/intro.mp4";
 /** Second where the clip's frame lines up with the key art; the clip holds there. */
-const CLIP_STOP = 4.0;
+const CLIP_STOP = 4.9;
 
 type Draft = { lat: number; lng: number; street: string };
 type Tab = "map" | "missions" | "crews" | "impact" | "mine" | "near";
