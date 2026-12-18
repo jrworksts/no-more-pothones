@@ -7,7 +7,7 @@ export const runtime = "nodejs";
 
 let bg: string | null = null;
 async function background() {
-  if (!bg) bg = `data:image/jpeg;base64,${(await fs.readFile(path.join(process.cwd(), "public/art/og.jpg"))).toString("base64")}`;
+  if (!bg) bg = `data:image/jpeg;base64,${(await fs.readFile(path.join(process.cwd(), "public/art/og-skyline.jpg"))).toString("base64")}`;
   return bg;
 }
 

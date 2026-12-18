@@ -12,8 +12,8 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://nomorepotholescc.com"),
   title: "No More Potholes · Corpus Christi",
   description,
-  openGraph: { title: "No More Potholes · Corpus Christi", description, images: ["/art/og.jpg"] },
-  twitter: { card: "summary_large_image", images: ["/art/og.jpg"] },
+  openGraph: { title: "No More Potholes · Corpus Christi", description, images: ["/art/og-skyline.jpg"] },
+  twitter: { card: "summary_large_image", images: ["/art/og-skyline.jpg"] },
   appleWebApp: { capable: true, title: "Potholes", statusBarStyle: "black-translucent" },
   icons: { apple: "/icons/apple-touch-icon.png" },
 };
