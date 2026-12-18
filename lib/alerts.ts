@@ -50,6 +50,13 @@ async function send(to: string, subject: string, html: string, text: string, uns
   });
 }
 
+/** Plain one-off email (no unsubscribe list), e.g. a prize confirmation. */
+export async function sendPlain(to: string, subject: string, html: string, text: string) {
+  if (!mailEnabled()) return false;
+  await mailer().sendMail({ from: { name: FROM_NAME, address: process.env.MAIL_FROM || process.env.SMTP_USER! }, replyTo: process.env.MAIL_REPLY_TO || undefined, to, subject, html, text });
+  return true;
+}
+
 /** Plain email to the site owner (REVIEW_EMAIL, else the SMTP mailbox itself). */
 export async function sendOwner(subject: string, html: string, text: string) {
   if (!mailEnabled()) return false;

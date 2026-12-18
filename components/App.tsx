@@ -1217,6 +1217,7 @@ export default function App() {
                 </span>
               </div>
             )}
+            {payoff.starter?.badge && <PrizeClaim compact />}
             {payoff.starter && (
               <div className="starter-steps" aria-label={`${payoff.starter.done} of ${STARTER.length} starter missions`}>
                 {STARTER.map((m, i) => (
@@ -1504,6 +1505,108 @@ function AddressSearch({
   );
 }
 
+interface PrizeInfo {
+  name: string;
+  limit: number;
+  left: number;
+  open: boolean;
+  claimed: boolean;
+}
+
+let prizeCache: Promise<PrizeInfo | null> | null = null;
+function loadPrize(fresh = false) {
+  if (!prizeCache || fresh) prizeCache = api<PrizeInfo>("/api/prize").catch(() => null);
+  return prizeCache;
+}
+
+/** Live "X of 50 left" line for the intro and mission cards. */
+function PrizeLeft({ prefix = "" }: { prefix?: string }) {
+  const [info, setInfo] = useState<PrizeInfo | null>(null);
+  useEffect(() => {
+    loadPrize().then(setInfo);
+  }, []);
+  if (!info || !info.open || info.left <= 0) return null;
+  return (
+    <span className="prize-left">
+      🎁 {prefix}
+      <b>{info.left}</b> of {info.limit} gift cards left
+    </span>
+  );
+}
+
+/** The prize claim: shown once all starter missions are done. */
+function PrizeClaim({ compact = false }: { compact?: boolean }) {
+  const [info, setInfo] = useState<PrizeInfo | null>(null);
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [won, setWon] = useState<number | null>(null);
+  useEffect(() => {
+    loadPrize(true).then(setInfo);
+  }, []);
+  if (!info || !info.open) return null;
+  if (won)
+    return (
+      <div className="prize-card won">
+        <span className="prize-emoji">🎉</span>
+        <b>You're #{won} of {info.limit}!</b>
+        <small>Your {info.name} is on its way to {email}.</small>
+      </div>
+    );
+  if (info.claimed)
+    return compact ? null : (
+      <div className="prize-card won">
+        <span className="prize-emoji">🎁</span>
+        <b>Gift card claimed</b>
+        <small>Your {info.name} is on its way to your email.</small>
+      </div>
+    );
+  if (info.left <= 0)
+    return compact ? null : (
+      <div className="prize-card">
+        <b>All {info.limit} gift cards are claimed</b>
+        <small>Thanks for being one of the first. More prizes are coming.</small>
+      </div>
+    );
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setErr("");
+    try {
+      const r = await api<{ place: number; left: number }>("/api/prize", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email, name }),
+      });
+      setWon(r.place);
+      track("prize_claim");
+      buzz([30, 40, 60]);
+      prizeCache = null;
+    } catch (e2) {
+      setErr((e2 as Error).message);
+      loadPrize(true).then(setInfo);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form className="prize-card claim" onSubmit={submit} onClick={(e) => e.stopPropagation()}>
+      <span className="prize-emoji">🎁</span>
+      <b>You won a {info.name}!</b>
+      <small>
+        Only <b>{info.left}</b> of {info.limit} left. Tell us where to send it.
+      </small>
+      <input type="text" placeholder="First name" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} autoComplete="given-name" />
+      <input type="email" required placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" inputMode="email" />
+      {err && <small className="prize-err">{err}</small>}
+      <button className="cta small" disabled={busy || !email}>
+        {busy ? "Claiming..." : "Claim my gift card"}
+      </button>
+    </form>
+  );
+}
+
 function walkthrough(stats: Stats | null) {
   void stats;
   return [
@@ -1516,7 +1619,7 @@ function walkthrough(stats: Stats | null) {
     {
       kicker: "How you play",
       title: "Report a hole. Get points and prizes.",
-      body: "If you report a pothole, you get points and prizes. The potholes that get voted on the most are the ones that get fixed first.",
+      body: "If you report a pothole, you get points and prizes. The first 50 players to finish the starter missions get a $10 gift card to The Exchange. The potholes that get voted on the most are the ones that get fixed first.",
       icon: "thumb",
     },
     {
@@ -1576,6 +1679,7 @@ function Explainer({ stats, onDone }: { stats: Stats | null; onDone: (find: bool
         </div>
         <h2 className="display">{c.title}</h2>
         <p>{c.body}</p>
+        {i === 1 && <PrizeLeft />}
         <div className="dots">
           {cards.map((_, k) => (
             <i key={k} className={k === i ? "on" : ""} />
@@ -1752,7 +1856,9 @@ function StarterCard({
             📲 Install app
           </button>
         ) : last && !(player.skipped || []).length ? (
-          <small className="muted">Finish it to earn the Founding Scout badge.</small>
+          <small className="muted">
+            Finish it to earn the Founding Scout badge and a gift card. <PrizeLeft />
+          </small>
         ) : (
           <span />
         )}
@@ -2089,6 +2195,7 @@ function Mine({
           </span>
         </div>
       )}
+      {player.badges.includes(FOUNDING_SCOUT) && <PrizeClaim />}
       <div className="tiles">
         <Tile label="Following" value={following} />
         <Tile label="Your checks" value={player.checked.length} accent="#CE8AFF" />

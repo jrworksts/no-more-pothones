@@ -110,6 +110,7 @@ export default function Admin() {
         </div>
       </div>
       <LaunchStats token={token} />
+      <PrizeClaims token={token} />
       <PhotoReview token={token} onChanged={refresh} />
       <div className="tabs">
         {TABS.map((t) => {
@@ -474,6 +475,64 @@ function PhotoReview({ token, onChanged }: { token: string; onChanged: () => voi
           </figure>
         ))}
       </div>
+    </section>
+  );
+}
+
+interface PrizeClaimRow {
+  id: number;
+  email: string;
+  name: string;
+  sent: boolean;
+  createdAt: string;
+}
+
+/** Gift cards claimed by players who finished the starter missions. */
+function PrizeClaims({ token }: { token: string }) {
+  const [data, setData] = useState<{ name: string; limit: number; claims: PrizeClaimRow[] } | null>(null);
+  const auth = { authorization: `Bearer ${token}` };
+  const load = useCallback(async () => setData(await api<{ name: string; limit: number; claims: PrizeClaimRow[] }>("/api/admin/prizes", { headers: auth }).catch(() => null)), [token]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    load();
+  }, [load]);
+  const post = async (body: Record<string, unknown>) => {
+    await api("/api/admin/prizes", { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify(body) }).catch((e) => alert((e as Error).message));
+    load();
+  };
+  if (!data) return null;
+  const toSend = data.claims.filter((c) => !c.sent).length;
+  return (
+    <section className="prize-claims">
+      <h2>
+        Gift cards {toSend > 0 && <span className="pill">{toSend} to send</span>}
+      </h2>
+      <p className="muted small">
+        {data.claims.length} of {data.limit} claimed ({data.name}). You get an email for each claim. Send the card, then tap <b>Mark sent</b>.
+      </p>
+      {data.claims.length === 0 && <p className="muted">No claims yet.</p>}
+      <table className="claims">
+        <tbody>
+          {data.claims.map((c, i) => (
+            <tr key={c.id} className={c.sent ? "sent" : ""}>
+              <td>#{i + 1}</td>
+              <td>
+                <b>{c.name || "No name"}</b>
+                <br />
+                <a href={`mailto:${c.email}`}>{c.email}</a>
+              </td>
+              <td className="muted small">{new Date(c.createdAt).toLocaleString()}</td>
+              <td>
+                <button className={c.sent ? "ghost" : "primary"} onClick={() => post({ id: c.id, sent: !c.sent })}>
+                  {c.sent ? "✓ Sent" : "Mark sent"}
+                </button>{" "}
+                <button className="text-btn danger" onClick={() => confirm(`Remove ${c.email}'s claim and free the slot?`) && post({ id: c.id, remove: true })}>
+                  Remove
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </section>
   );
 }

@@ -47,6 +47,8 @@ export interface Store {
   /** Moderation: photos waiting for review (or with another review state), newest first. */
   photoQueue(review: PhotoReview, limit: number): Promise<QueuedPhoto[]>;
   reviewPhoto(photoId: number, review: PhotoReview): Promise<void>;
+  /** What a device has done: votes cast, checks on others' potholes, potholes or photos added. */
+  deviceProgress(device: string): Promise<{ votes: number; checks: number; adds: number }>;
   /** Pending photos the AI check hasn't looked at yet, oldest first. */
   aiUnchecked(limit: number): Promise<number[]>;
   /** Records the AI check's note, and its verdict when it was sure. */
@@ -347,6 +349,16 @@ class JsonStore implements Store {
       const f = db.photos.find((x) => x.id === photoId);
       if (f) f.review = review;
     });
+  }
+
+  async deviceProgress(device: string) {
+    const db = await this.load();
+    const own = new Set(db.potholes.filter((p) => p.device === device).map((p) => p.id));
+    return {
+      votes: db.votes.filter((v) => v.device === device).length,
+      checks: db.reports.filter((r) => r.device === device && !own.has(r.potholeId)).length,
+      adds: own.size + db.photos.filter((f) => f.device === device && f.review !== "rejected").length,
+    };
   }
 
   async aiUnchecked(limit: number) {
@@ -695,6 +707,17 @@ class PgStore implements Store {
 
   async reviewPhoto(photoId: number, review: PhotoReview) {
     await this.q("update photos set review = $2 where id = $1", [photoId, review]);
+  }
+
+  async deviceProgress(device: string) {
+    const [r] = await this.q(
+      `select
+        (select count(*) from votes where device = $1)::int as votes,
+        (select count(*) from reports r join potholes p on p.id = r.pothole_id where r.device = $1 and p.device is distinct from $1)::int as checks,
+        ((select count(*) from potholes where device = $1) + (select count(*) from photos where device = $1 and review <> 'rejected'))::int as adds`,
+      [device],
+    );
+    return { votes: r.votes as number, checks: r.checks as number, adds: r.adds as number };
   }
 
   async aiUnchecked(limit: number) {

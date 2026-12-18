@@ -671,3 +671,17 @@ button { -webkit-tap-highlight-color: transparent; }
 .photo-grid .row { display: flex; gap: 6px; }
 .photo-grid .row button { flex: 1; padding: 7px 6px; font-size: 13px; }
 .photo-grid .danger { color: #ff6b6b; align-self: flex-start; font-size: 12.5px; }
+
+/* Launch prize */
+.prize-left { display: inline-flex; align-items: center; gap: 4px; margin: 6px 0 4px; padding: 4px 10px; border-radius: 999px; background: rgba(255,201,64,.14); color: #FFC940; font-size: 13px; font-weight: 600; }
+.prize-left b { font-size: 15px; }
+.prize-card { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; padding: 14px; border: 1.5px solid #FFC940; border-radius: 12px; background: linear-gradient(160deg, rgba(255,201,64,.16), rgba(255,120,0,.1)); color: var(--ivory); text-align: left; animation: pop .6s .5s both; }
+.prize-card > b { font-size: 18px; color: #FFC940; }
+.prize-card small { opacity: .9; }
+.prize-card .prize-emoji { font-size: 30px; line-height: 1; }
+.prize-card input { width: 100%; padding: 11px 12px; border-radius: 8px; border: 1px solid rgba(255,245,223,.25); background: rgba(16,23,39,.7); color: var(--ivory); font-size: 16px; }
+.prize-card .prize-err { color: #FF8A7A; opacity: 1; }
+.prize-card.won { text-align: center; align-items: center; }
+.prize-claims table.claims { width: 100%; border-collapse: collapse; }
+.prize-claims td { padding: 8px 6px; border-bottom: 1px solid rgba(255,245,223,.1); vertical-align: middle; }
+.prize-claims tr.sent { opacity: .55; }

@@ -29,6 +29,11 @@ export function withDevice(res: NextResponse, device: { id: string; isNew: boole
 export const json = (data: unknown, init?: ResponseInit) => NextResponse.json(data, init);
 export const bad = (message: string, status = 400) => NextResponse.json({ error: message }, { status });
 
+export async function clientIp() {
+  const h = await headers();
+  return (h.get("x-forwarded-for") || "").split(",")[0].trim() || "local";
+}
+
 /* Very small in-memory rate limiter (per instance). Enough to stop casual spam. */
 const hits = new Map<string, number[]>();
 export async function rateLimited(bucket: string, limit: number, windowMs: number) {
