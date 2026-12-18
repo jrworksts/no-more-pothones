@@ -652,3 +652,8 @@ button { -webkit-tap-highlight-color: transparent; }
 @keyframes revealUpTabs { from { opacity: 0; transform: translate(-50%, 60px) scale(.9); } to { opacity: 1; transform: translateX(-50%); } }
 .reveal .hud-top .tabs { animation-name: revealUpTabs; }
 @media (prefers-reduced-motion: reduce) { .reveal * { animation: none !important; } }
+.accept-btn { background: linear-gradient(90deg, #FF7800, #ff9a3c); animation: revealUp .5s cubic-bezier(.2,1.5,.4,1) both, goGlow 2s .6s ease-in-out infinite; }
+.quest.compact .quest-steps, .quest.compact .quest-eyebrow, .quest.compact .quest-note, .quest.compact small.muted { display: none; }
+.quest.compact .quest-title { font-size: 19px; margin-bottom: 2px; }
+.quest.compact { padding-top: 10px; padding-bottom: 8px; }
+@media (max-width: 900px) { .quest.compact { bottom: 72px; } }

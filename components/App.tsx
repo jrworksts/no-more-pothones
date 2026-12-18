@@ -592,6 +592,38 @@ export default function App() {
     setSelectedId(p.id);
     fly(p.lat, p.lng);
   };
+  /* Starter missions: "Accept mission" takes them to a pothole to practice on. */
+  const mission = loaded ? nextStarter(player) : null;
+  const [accepted, setAccepted] = useState<StarterKey | null>(null);
+  const acceptMission = async (key: StarterKey) => {
+    track(`accept_${key}`);
+    setAccepted(key);
+    sfx("coin");
+    buzz(25);
+    if (key === "install") {
+      if (canPromptInstall() && (await promptInstall())) grantInstall();
+      return;
+    }
+    const open_ = potholes.filter((x) => x.status !== "repaired");
+    const pool = key === "check" ? open_.filter((x) => needsVerification(x) && !player.checked.includes(x.id)) : open_;
+    const from = spot;
+    const target = from
+      ? [...pool].sort((a, b) => distanceMeters(from.lat, from.lng, a.lat, a.lng) - distanceMeters(from.lat, from.lng, b.lat, b.lng))[0]
+      : key === "check"
+        ? nextCheck(potholes, player.neighborhood, undefined, player.checked)
+        : priorityRanks(pool).size
+          ? pool.find((x) => priorityRanks(pool).get(x.id) === 1)
+          : pool[0];
+    if (!target) return say("No potholes to practice on yet. Report one when you're out!");
+    setTab("map");
+    fly(target.lat, target.lng);
+    say(
+      key === "check"
+        ? "Here's the closest pothole that needs a check. Tap it to open it."
+        : `Here's the ${from ? "closest pothole to you" : "most-wanted pothole in town"}. Tap it to open it.`,
+    );
+  };
+
   const goNextCheck = (near?: { lat: number; lng: number }) => {
     const skip = selectedId ? [...player.checked, selectedId] : player.checked;
     const p = nextCheck(potholes, player.neighborhood, near, skip);
@@ -957,6 +989,7 @@ export default function App() {
       {!reporting && !selectedId && tab === "map" && nextStarter(player) && (
         <StarterCard
           player={player}
+          compact={!!mission && accepted === mission.key && mission.key !== "install"}
           onSkip={skipMission}
           onInstall={async () => {
             if (await promptInstall()) grantInstall();
@@ -988,9 +1021,15 @@ export default function App() {
         />
       )}
 
-      {!selectedId && !reporting && (
+      {!selectedId && !reporting && (!mission || mission.key === "report") && (
         <button className="report-btn" onClick={startReport}>
           <Icon name="plus" size={22} /> Report pothole
+        </button>
+      )}
+
+      {!selectedId && !reporting && tab === "map" && mission && mission.key !== "report" && accepted !== mission.key && (
+        <button key={mission.key} className="report-btn accept-btn" onClick={() => acceptMission(mission.key)}>
+          <Icon name="flag" size={22} /> Accept mission
         </button>
       )}
 
@@ -1666,7 +1705,17 @@ function StreakWin({ win, onClose }: { win: { days: number; xp: number }; onClos
   );
 }
 
-function StarterCard({ player, onSkip, onInstall }: { player: Player; onSkip: (k: StarterKey) => void; onInstall: () => void }) {
+function StarterCard({
+  player,
+  compact,
+  onSkip,
+  onInstall,
+}: {
+  player: Player;
+  compact: boolean;
+  onSkip: (k: StarterKey) => void;
+  onInstall: () => void;
+}) {
   const cur = nextStarter(player);
   if (!cur) return null;
   const i = STARTER.findIndex((m) => m.key === cur.key);
@@ -1674,7 +1723,7 @@ function StarterCard({ player, onSkip, onInstall }: { player: Player; onSkip: (k
   const install = cur.key === "install";
   const oneTap = install && canPromptInstall();
   return (
-    <div key={cur.key} className="mission-card starter-card quest glass clip">
+    <div key={cur.key} className={`mission-card starter-card quest glass clip ${compact ? "compact" : ""}`}>
       <div className="quest-top">
         <span className="kicker purple">
           Mission {i + 1} of {STARTER.length}
