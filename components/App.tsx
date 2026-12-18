@@ -111,6 +111,7 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [spot, setSpot] = useState<Spot | null>(null);
   const [explainer, setExplainer] = useState(false);
+  const [scanAsk, setScanAsk] = useState<{ find: boolean } | null>(null);
 
   const fly = (lat: number, lng: number) => setFlyTo({ lat, lng, key: Date.now() });
   const [muted, setMute] = useState(false);
@@ -389,6 +390,29 @@ export default function App() {
       () => then?.(null),
       { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 },
     );
+  };
+
+  /** Locate, then report what the "scan" found nearby. */
+  const scanArea = (find: boolean) =>
+    locateMe((here) => {
+      if (here) {
+        const n = potholes.filter((x) => x.status !== "repaired" && distanceMeters(here.lat, here.lng, x.lat, x.lng) < 1609).length;
+        sfx("coin");
+        buzz(30);
+        say(n > 0 ? `Scan complete: ${n} pothole${n === 1 ? "" : "s"} within a mile of you.` : "Scan complete: no known potholes within a mile. Be the first to report one.");
+      }
+      if (find) runStarter("vote", here);
+    });
+
+  /** After the walkthrough: ask in-game first, and only show the browser prompt if they tap Scan. */
+  const afterIntro = async (find: boolean) => {
+    let state: string = "prompt";
+    try {
+      state = (await navigator.permissions?.query({ name: "geolocation" as PermissionName }))?.state ?? "prompt";
+    } catch {}
+    if (!navigator.geolocation || state === "denied") return find ? runStarter("vote", null) : undefined;
+    if (state === "granted") return scanArea(find);
+    setScanAsk({ find });
   };
 
   const open = (p: PotholeSummary) => {
@@ -834,10 +858,24 @@ export default function App() {
             try {
               localStorage.setItem("nmp_explained", "1");
             } catch {}
-            locateMe((here) => {
-              if (find) runStarter("vote", here);
-              else if (here) say("Here's your neighborhood. Tap any pothole to see it.");
-            });
+            afterIntro(find);
+          }}
+        />
+      )}
+
+      {scanAsk && (
+        <ScanCard
+          onScan={() => {
+            const { find } = scanAsk;
+            setScanAsk(null);
+            track("scan_yes");
+            scanArea(find);
+          }}
+          onSkip={() => {
+            const { find } = scanAsk;
+            setScanAsk(null);
+            track("scan_no");
+            if (find) runStarter("vote", null);
           }}
         />
       )}
@@ -1168,6 +1206,33 @@ function walkthrough(stats: Stats | null) {
       icon: "check",
     },
   ];
+}
+
+function ScanCard({ onScan, onSkip }: { onScan: () => void; onSkip: () => void }) {
+  return (
+    <div className="explainer-wrap scan-wrap">
+      <div className="scan-card glass clip" role="dialog" aria-label="Find the potholes near you">
+        <div className="radar" aria-hidden>
+          <i className="sweep" />
+          <i className="ring r1" />
+          <i className="ring r2" />
+          <b className="blip b1" />
+          <b className="blip b2" />
+          <b className="blip b3" />
+          <span className="you">📍</span>
+        </div>
+        <span className="kicker purple">Unlock your area</span>
+        <h3 className="display">Find the potholes near you</h3>
+        <p>Scan your neighborhood to see the potholes on your streets. We only use your location to move the map. We never save it.</p>
+        <button className="cta wide scan-go" onClick={onScan}>
+          📍 Scan my area
+        </button>
+        <button className="text-btn" onClick={onSkip}>
+          I&apos;ll type my street
+        </button>
+      </div>
+    </div>
+  );
 }
 
 function Explainer({ stats, onDone }: { stats: Stats | null; onDone: (find: boolean) => void }) {
