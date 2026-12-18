@@ -1112,7 +1112,7 @@ function walkthrough(stats: Stats | null) {
     {
       kicker: "The payoff",
       title: "Follow it until it's fixed.",
-      body: "The most-voted potholes rise to the top of the fix-first list. When a crew fills one, neighbors confirm it and the block goes green.",
+      body: "Keep updated on the status of your potholes and let us know when they are fixed for extra bonus points. If it's not getting fixed, make sure to let us know.",
       icon: "check",
     },
   ];
