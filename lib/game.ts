@@ -8,7 +8,7 @@ import { NEIGHBORHOODS, PotholeSummary, STALE_DAYS, distanceMeters, needsVerific
  * keeps the XP honest until accounts arrive.
  * ------------------------------------------------------------------ */
 
-export const XP = { verify: 50, report: 100, quick: 50, photo: 75, repair: 150, vote: 10 } as const;
+export const XP = { verify: 50, report: 100, quick: 50, photo: 75, repair: 150, vote: 10, install: 100, alerts: 25 } as const;
 export type XpAction = keyof typeof XP;
 
 export const RANKS = [
@@ -116,6 +116,15 @@ export function streak(p: Player) {
   }
   return n;
 }
+
+/** Streak milestones: hit them once for a bonus. */
+export const STREAK_BONUS: { days: number; xp: number }[] = [
+  { days: 3, xp: 50 },
+  { days: 7, xp: 150 },
+  { days: 30, xp: 500 },
+];
+export const nextStreakGoal = (n: number) => STREAK_BONUS.find((b) => b.days > n) ?? null;
+export const playedToday = (p: Player) => p.days.includes(today());
 
 export function rankOf(xp: number) {
   let i = 0;

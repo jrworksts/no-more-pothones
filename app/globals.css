@@ -620,3 +620,19 @@ button { -webkit-tap-highlight-color: transparent; }
 .road-owner { margin: 6px 0 2px; padding: 8px 10px; border-left: 3px solid var(--c); background: rgba(255,245,223,.05); border-radius: 0 8px 8px 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 1.35; }
 .road-owner b { color: var(--c); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; }
 .road-owner span { opacity: .85; }
+
+/* ---------- Bonus missions + streak celebration ---------- */
+.quest.bonus { border-color: rgba(255,120,0,.45); box-shadow: 0 0 0 1px rgba(255,120,0,.15), 0 18px 40px rgba(0,0,0,.45), 0 0 30px rgba(255,120,0,.12); }
+.quest-note { margin: 0 0 10px; font-size: 14px; line-height: 1.45; opacity: .9; animation: questUp .4s .55s both; }
+.quest.bonus .quest-row { animation: questUp .4s .9s both; }
+.ios-share { display: inline-grid; place-items: center; width: 20px; height: 20px; border: 1.5px solid currentColor; border-radius: 4px; font-size: 11px; margin-left: 2px; vertical-align: -3px; }
+.streak-win { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: radial-gradient(circle, rgba(255,120,0,.28), rgba(8,12,22,.75) 60%); animation: fadeIn .25s both; cursor: pointer; }
+.streak-burst { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; animation: streakPop .7s cubic-bezier(.2,1.6,.4,1) both; padding: 20px; }
+.streak-flame { font-size: 110px; line-height: 1; filter: drop-shadow(0 0 30px rgba(255,120,0,.9)); animation: flame 0.9s ease-in-out infinite alternate; }
+.streak-burst b { font-size: 46px; color: var(--ivory); text-transform: uppercase; text-shadow: 0 4px 0 rgba(0,0,0,.4); }
+.streak-xp { font-size: 40px; color: #FFC940; text-shadow: 0 0 20px rgba(255,201,64,.6); animation: xpPop .5s .45s cubic-bezier(.2,1.6,.4,1) both; }
+.streak-burst small { font-size: 14px; opacity: .85; max-width: 280px; animation: questUp .4s .7s both; }
+@keyframes streakPop { from { transform: scale(.3) rotate(-8deg); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes flame { from { transform: scale(1) rotate(-3deg); } to { transform: scale(1.08) rotate(3deg); } }
+@keyframes fadeIn { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .streak-win, .streak-burst, .streak-flame, .streak-xp { animation: none !important; } }

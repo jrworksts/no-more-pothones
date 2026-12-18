@@ -43,6 +43,9 @@ import {
   rankOf,
   savePlayer,
   streak,
+  STREAK_BONUS,
+  nextStreakGoal,
+  playedToday,
   STARTER,
   StarterKey,
   FOUNDING_SCOUT,
@@ -52,6 +55,19 @@ import {
 import { BEACON_GLYPH, GLYPH } from "@/lib/icons";
 import { buzz, burst, flyXp, isMuted, setMuted, sfx, shockwave, tapPoint, trackTaps } from "@/lib/fx";
 import { nickname, oneLiner } from "@/lib/personality";
+import {
+  canPromptInstall,
+  enablePush,
+  initPwa,
+  isInstalled,
+  isPhone,
+  onInstallChange,
+  platform,
+  promptInstall,
+  pushPermission,
+  pushSupported,
+  syncPush,
+} from "@/lib/pwa";
 import { BLOCK_META, BlockColor, blockId, buildBlocks, greenShare } from "@/lib/blocks";
 import type { MapMode } from "./CityMap";
 
@@ -108,6 +124,10 @@ export default function App() {
   const [tab, setTab] = useState<Tab>("map");
   const [intro, setIntro] = useState(true);
   const [player, setPlayer] = useState<Player>(newPlayer());
+  const [loaded, setLoaded] = useState(false);
+  const [streakWin, setStreakWin] = useState<{ days: number; xp: number } | null>(null);
+  const [, bumpInstall] = useState(0);
+  useEffect(() => onInstallChange(() => bumpInstall((n) => n + 1)), []);
   const [payoff, setPayoff] = useState<Payoff | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [spot, setSpot] = useState<Spot | null>(null);
@@ -138,13 +158,20 @@ export default function App() {
   useEffect(() => {
     rememberSource();
     track("visit");
+    initPwa();
     setPlayer(loadPlayer());
+    setLoaded(true);
     const deep = Number(new URLSearchParams(window.location.search).get("p")) > 0;
     let seen = false;
     try {
       seen = sessionStorage.getItem("nmp_intro") === "1";
     } catch {}
-    if (deep || seen) setIntro(false);
+    let explained = false;
+    try {
+      explained = localStorage.getItem("nmp_explained") === "1";
+    } catch {}
+    // The installed app opens straight to the map for returning players.
+    if (deep || seen || (isInstalled() && explained)) setIntro(false);
   }, []);
 
   /* Potholes this device voted for, so the "Your street" list can show it (the server is the truth). */
@@ -224,6 +251,115 @@ export default function App() {
       fly(p.lat, p.lng);
     }
   }, [potholes, selectedId]);
+
+  /* ---------- Comeback loop: installed app, push alerts, streak bonuses ---------- */
+  const [skips, setSkips] = useState<Record<string, number>>({});
+  useEffect(() => {
+    try {
+      setSkips(JSON.parse(localStorage.getItem("nmp_skips") || "{}"));
+    } catch {}
+  }, []);
+  const skip = (k: string) =>
+    setSkips((prev) => {
+      const next = { ...prev, [k]: Date.now() };
+      try {
+        localStorage.setItem("nmp_skips", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  const skipped = (k: string) => Date.now() - (skips[k] || 0) < 3 * 86400000;
+
+  const grantBadge = (badge: string, xpGain: number, action?: "install" | "alerts") =>
+    updatePlayer((p) =>
+      p.badges.includes(badge) ? p : { ...(action ? award(p, action) : { ...p, xp: p.xp + xpGain }), badges: [...p.badges, badge] },
+    );
+  const grantInstall = () => {
+    if (player.badges.includes("installed")) return;
+    track("installed");
+    grantBadge("installed", XP.install, "install");
+    flyXp(XP.install);
+    burst("#FF7800");
+    sfx("fanfare");
+    buzz(40);
+    say(`📲 App unlocked! +${XP.install} XP. Your potholes are one tap away now.`);
+  };
+  const turnOnAlerts = async () => {
+    const r = await enablePush(Object.keys(player.follows).map(Number)).catch(() => "unsupported" as const);
+    if (r === "on") {
+      track("push_on");
+      grantBadge("alerts", XP.alerts, "alerts");
+      flyXp(XP.alerts);
+      sfx("coin");
+      buzz(30);
+      say(`🔔 Alerts on. +${XP.alerts} XP. We'll ping you the moment one of your potholes changes.`);
+    } else {
+      skip("alerts");
+      say(r === "denied" ? "Alerts are blocked. You can switch them on later in your phone's settings." : "This browser can't do alerts.");
+    }
+  };
+
+  // Opening the installed app for the first time pays out the bonus mission.
+  useEffect(() => {
+    if (!loaded) return;
+    // Bring progress over from Safari (installed iPhone apps get their own storage).
+    const carry = new URLSearchParams(window.location.search).get("carry");
+    if (carry) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("carry");
+      window.history.replaceState(null, "", url);
+      try {
+        const bin = atob(carry.replace(/-/g, "+").replace(/_/g, "/"));
+        const j = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))));
+        if (j.p && typeof j.p.xp === "number" && j.p.xp >= player.xp) {
+          savePlayer({ ...newPlayer(), ...j.p });
+          setPlayer(loadPlayer());
+          if (j.e) localStorage.setItem("nmp_explained", "1");
+          if (Array.isArray(j.v)) localStorage.setItem("nmp_votes", JSON.stringify(j.v));
+        }
+      } catch {}
+    }
+    if (isInstalled()) setTimeout(() => grantInstall(), 800);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded]);
+
+  // Streak bonuses at 3, 7 and 30 days in a row.
+  useEffect(() => {
+    if (!loaded) return;
+    const n = streak(player);
+    const hit = STREAK_BONUS.find((b) => n >= b.days && !player.badges.includes(`streak${b.days}`));
+    if (!hit) return;
+    grantBadge(`streak${hit.days}`, hit.xp);
+    track(`streak${hit.days}`);
+    setStreakWin(hit);
+    sfx("fanfare");
+    buzz(60);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, player.days.length, player.badges.length]);
+
+  // Coming back: remind them their streak is on the line.
+  const nudged = useRef(false);
+  useEffect(() => {
+    if (!loaded || intro || nudged.current) return;
+    nudged.current = true;
+    const n = streak(player);
+    if (n > 0 && !playedToday(player)) {
+      const goal = nextStreakGoal(n);
+      setTimeout(
+        () =>
+          say(
+            `🔥 Your ${n}-day streak is on the line. Vote, check or report today to keep it${goal ? ` (${goal.days} days = +${goal.xp} XP)` : ""}.`,
+          ),
+        2500,
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, intro]);
+
+  // Keep push alerts in step with what this device follows.
+  const followKey = Object.keys(player.follows).sort().join(",");
+  useEffect(() => {
+    if (loaded) syncPush(followKey ? followKey.split(",").map(Number) : []);
+  }, [loaded, followKey]);
 
   // "Open your progress on another phone" link from an alert email.
   useEffect(() => {
@@ -623,6 +759,29 @@ export default function App() {
     setDraft((d) => (d && d.lat === lat && d.lng === lng ? { ...d, street } : d));
   };
 
+  const showInstall =
+    loaded && !nextStarter(player) && isPhone() && !isInstalled() && !player.badges.includes("installed") && !skipped("install");
+  const showAlerts =
+    loaded && !nextStarter(player) && !showInstall && pushSupported() && pushPermission() === "default" && !player.badges.includes("alerts") && !skipped("alerts");
+  // iPhone apps on the home screen start with empty storage: put progress in the URL they'll save.
+  const carryKey = showInstall && platform() === "ios" ? `${player.xp}|${player.badges.length}|${followKey}` : "";
+  useEffect(() => {
+    if (!carryKey) return;
+    try {
+      const data = JSON.stringify({ p: player, e: localStorage.getItem("nmp_explained") === "1", v: votedIds });
+      const b64 = btoa(String.fromCharCode(...new TextEncoder().encode(data))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      const url = new URL(window.location.href);
+      url.searchParams.set("carry", b64);
+      window.history.replaceState(null, "", url);
+    } catch {}
+    return () => {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("carry");
+      window.history.replaceState(null, "", url);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [carryKey]);
+
   const hood = player.neighborhood;
   const rank = rankOf(player.xp);
   const days = streak(player);
@@ -751,7 +910,20 @@ export default function App() {
         <StarterCard player={player} />
       )}
 
-      {!reporting && !selectedId && tab === "map" && !nextStarter(player) && (
+      {!reporting && !selectedId && tab === "map" && showInstall && (
+        <InstallCard
+          onInstall={async () => {
+            if (await promptInstall()) grantInstall();
+          }}
+          onSkip={() => skip("install")}
+        />
+      )}
+
+      {!reporting && !selectedId && tab === "map" && showAlerts && <AlertsCard onOn={turnOnAlerts} onSkip={() => skip("alerts")} />}
+
+      {streakWin && <StreakWin win={streakWin} onClose={() => setStreakWin(null)} />}
+
+      {!reporting && !selectedId && tab === "map" && !nextStarter(player) && !showInstall && !showAlerts && (
         <MissionCard
           crew={myCrew}
           hood={hood}
@@ -1331,6 +1503,115 @@ function Explainer({ stats, onDone }: { stats: Stats | null; onDone: (find: bool
 }
 
 const ORDINAL = ["first", "second", "third"];
+
+function BonusShell({ xp, eyebrow, title, children }: { xp: number; eyebrow: string; title: string; children: React.ReactNode }) {
+  return (
+    <div className="mission-card starter-card quest bonus glass clip">
+      <div className="quest-top">
+        <span className="kicker orange">★ Bonus mission</span>
+        <span className="quest-xp">+{xp} XP</span>
+      </div>
+      <span className="quest-eyebrow">{eyebrow}</span>
+      <h3 className="quest-title display">{title}</h3>
+      {children}
+    </div>
+  );
+}
+
+function Steps({ steps }: { steps: React.ReactNode[] }) {
+  return (
+    <ol className="quest-steps">
+      {steps.map((st, j) => (
+        <li key={j} style={{ animationDelay: `${0.55 + j * 0.15}s` }}>
+          <span className="n">{j + 1}</span>
+          <span>{st}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function InstallCard({ onInstall, onSkip }: { onInstall: () => void; onSkip: () => void }) {
+  const os = platform();
+  const oneTap = canPromptInstall();
+  return (
+    <BonusShell xp={XP.install} eyebrow="Unlock the app" title="Put Potholes on your home screen">
+      {oneTap ? (
+        <p className="quest-note">One tap and it lives next to your other apps. Installed players get pinged when their potholes get fixed.</p>
+      ) : (
+        <Steps
+          steps={
+            os === "ios"
+              ? [
+                  <>
+                    Tap the <b>Share</b> button <span className="ios-share" aria-hidden>⬆︎</span>
+                  </>,
+                  <>
+                    Scroll down and tap <b>Add to Home Screen</b>
+                  </>,
+                  <>Open it from your home screen to collect <b>+{XP.install} XP</b></>,
+                ]
+              : [
+                  <>
+                    Tap the <b>⋮</b> menu in your browser
+                  </>,
+                  <>
+                    Tap <b>Install app</b> or <b>Add to Home screen</b>
+                  </>,
+                  <>Open it from your home screen to collect <b>+{XP.install} XP</b></>,
+                ]
+          }
+        />
+      )}
+      <div className="row quest-row">
+        {oneTap ? (
+          <button className="cta small quest-go" onClick={onInstall}>
+            📲 Install app
+          </button>
+        ) : (
+          <span className="muted small">🔔 Unlocks fix alerts</span>
+        )}
+        <button className="text-btn" onClick={onSkip}>
+          Maybe later
+        </button>
+      </div>
+    </BonusShell>
+  );
+}
+
+function AlertsCard({ onOn, onSkip }: { onOn: () => void; onSkip: () => void }) {
+  return (
+    <BonusShell xp={XP.alerts} eyebrow="Never miss a fix" title="Get pinged when your pothole gets fixed">
+      <p className="quest-note">Turn on alerts and we&apos;ll buzz you when a pothole you follow gets confirmed, scheduled or fixed. Nothing else.</p>
+      <div className="row quest-row">
+        <button className="cta small quest-go" onClick={onOn}>
+          🔔 Turn on alerts
+        </button>
+        <button className="text-btn" onClick={onSkip}>
+          Not now
+        </button>
+      </div>
+    </BonusShell>
+  );
+}
+
+function StreakWin({ win, onClose }: { win: { days: number; xp: number }; onClose: () => void }) {
+  useEffect(() => {
+    const t = setTimeout(onClose, 4200);
+    return () => clearTimeout(t);
+  }, [onClose]);
+  const next = nextStreakGoal(win.days);
+  return (
+    <div className="streak-win" onClick={onClose} role="status" aria-live="polite">
+      <div className="streak-burst">
+        <span className="streak-flame">🔥</span>
+        <b className="display">{win.days}-day streak!</b>
+        <span className="streak-xp display">+{win.xp} XP</span>
+        <small>{next ? `Keep it going: ${next.days} days in a row = +${next.xp} XP` : "Legend status. Corpus thanks you."}</small>
+      </div>
+    </div>
+  );
+}
 
 function StarterCard({ player }: { player: Player }) {
   const cur = nextStarter(player);

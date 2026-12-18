@@ -13,6 +13,12 @@ export async function register() {
     setTimeout(run, 30_000);
     setInterval(run, 10 * 60_000);
   }
+  if (process.env.PUSH !== "off") {
+    const { runPush } = await import("./lib/push");
+    const run = () => runPush().catch((e) => console.error("[push]", e));
+    setTimeout(run, 90_000);
+    setInterval(run, 10 * 60_000);
+  }
   if (process.env.ALERTS !== "off") {
     const { runAlerts } = await import("./lib/alerts");
     const run = () => runAlerts().catch((e) => console.error("[alerts]", e));

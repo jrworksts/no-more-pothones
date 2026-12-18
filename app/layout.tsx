@@ -14,9 +14,11 @@ export const metadata: Metadata = {
   description,
   openGraph: { title: "No More Potholes · Corpus Christi", description, images: ["/art/og.jpg"] },
   twitter: { card: "summary_large_image", images: ["/art/og.jpg"] },
+  appleWebApp: { capable: true, title: "Potholes", statusBarStyle: "black-translucent" },
+  icons: { apple: "/icons/apple-touch-icon.png" },
 };
 
-export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#101727" };
+export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#101727", viewportFit: "cover" };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
