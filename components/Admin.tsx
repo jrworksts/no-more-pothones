@@ -110,6 +110,7 @@ export default function Admin() {
         </div>
       </div>
       <LaunchStats token={token} />
+      <PhotoReview token={token} onChanged={refresh} />
       <div className="tabs">
         {TABS.map((t) => {
           const n = t.id === tab ? rows.length : undefined;
@@ -391,5 +392,85 @@ function LaunchStats({ token }: { token: string }) {
         </tbody>
       </table>
     </details>
+  );
+}
+
+interface QueuedPhoto {
+  id: number;
+  potholeId: number;
+  street: string;
+  source: string;
+  kind: string;
+  createdAt: string;
+  siblings: number;
+}
+
+/** Every new photo lands here. Keep the real potholes, reject the rest (they vanish from the map). */
+function PhotoReview({ token, onChanged }: { token: string; onChanged: () => void }) {
+  const [list, setList] = useState<QueuedPhoto[] | null>(null);
+  const [busy, setBusy] = useState<number | null>(null);
+  const auth = { authorization: `Bearer ${token}` };
+  const load = useCallback(async () => setList(await api<QueuedPhoto[]>("/api/admin/photos", { headers: auth }).catch(() => [])), [token]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    load();
+  }, [load]);
+  const act = async (f: QueuedPhoto, body: Record<string, unknown>) => {
+    setBusy(f.id);
+    try {
+      await api("/api/admin/photos", { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify(body) });
+      setList((l) => (l ? l.filter((x) => (body.deletePothole ? x.potholeId !== f.potholeId : x.id !== f.id)) : l));
+      if (body.deletePothole) onChanged();
+    } catch (e) {
+      alert((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+  if (!list) return null;
+  return (
+    <section className="photo-review">
+      <h2>
+        Photo review {list.length > 0 && <span className="pill">{list.length} to check</span>}
+      </h2>
+      <p className="muted small">
+        New photos show on the map right away. Check that each one is really a pothole. <b>Not a pothole</b> hides the photo
+        everywhere. <b>Delete report</b> removes a fake resident report and its pin entirely.
+      </p>
+      {list.length === 0 && <p className="muted">All caught up. No photos waiting.</p>}
+      <div className="photo-grid">
+        {list.map((f) => (
+          <figure key={f.id} className={busy === f.id ? "busy" : ""}>
+            <a href={`/api/photos/${f.id}`} target="_blank" rel="noreferrer">
+              <img src={`/api/photos/${f.id}`} alt={`Photo ${f.id}`} loading="lazy" />
+            </a>
+            <figcaption>
+              <a href={`/?p=${f.potholeId}`} target="_blank" rel="noreferrer">
+                {f.street || `Pothole #${f.potholeId}`}
+              </a>
+              <span className="muted small">
+                {f.kind === "after" ? "Repair photo" : "Pothole photo"} · {daysSince(f.createdAt) === 0 ? "today" : `${daysSince(f.createdAt)}d ago`}
+              </span>
+              <span className="row">
+                <button className="primary" disabled={busy === f.id} onClick={() => act(f, { photoId: f.id, review: "ok" })}>
+                  ✓ Pothole
+                </button>
+                <button className="ghost" disabled={busy === f.id} onClick={() => act(f, { photoId: f.id, review: "rejected" })}>
+                  ✕ Not a pothole
+                </button>
+              </span>
+              {f.source !== "city" && f.siblings === 0 && (
+                <button
+                  className="text-btn danger"
+                  disabled={busy === f.id}
+                  onClick={() => confirm("Delete this report and its pin from the map? This can't be undone.") && act(f, { potholeId: f.potholeId, deletePothole: true })}
+                >
+                  Delete report
+                </button>
+              )}
+            </figcaption>
+          </figure>
+        ))}
+      </div>
+    </section>
   );
 }

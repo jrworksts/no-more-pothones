@@ -24,12 +24,30 @@ import {
   neighborhoodOf,
 } from "./types";
 
+export type PhotoReview = "pending" | "ok" | "rejected";
+export interface QueuedPhoto {
+  id: number;
+  potholeId: number;
+  street: string;
+  source: PotholeSource;
+  kind: PhotoKind;
+  review: PhotoReview;
+  createdAt: string;
+  /** Other photos on the same pothole that aren't rejected. */
+  siblings: number;
+}
+
 export interface Store {
   list(): Promise<PotholeSummary[]>;
   get(id: number, device: string): Promise<PotholeDetail | null>;
   create(p: NewPothole, device: string): Promise<number>;
   addPhoto(potholeId: number, data: Buffer, mime: string, kind: PhotoKind, device: string): Promise<number>;
-  getPhoto(photoId: number): Promise<{ data: Buffer; mime: string } | null>;
+  getPhoto(photoId: number, includeRejected?: boolean): Promise<{ data: Buffer; mime: string } | null>;
+  /** Moderation: photos waiting for review (or with another review state), newest first. */
+  photoQueue(review: PhotoReview, limit: number): Promise<QueuedPhoto[]>;
+  reviewPhoto(photoId: number, review: PhotoReview): Promise<void>;
+  /** Spam or fake report: removes the pothole and everything attached to it. */
+  deletePothole(potholeId: number): Promise<void>;
   toggleVote(potholeId: number, device: string): Promise<boolean>;
   addReport(potholeId: number, kind: ReportKind, device: string): Promise<void>;
   adminUpdate(potholeId: number, u: AdminUpdate): Promise<void>;
@@ -133,7 +151,7 @@ interface JsonPothole extends NewPothole {
 interface JsonDb {
   seq: { pothole: number; photo: number };
   potholes: JsonPothole[];
-  photos: { id: number; potholeId: number; mime: string; kind: PhotoKind; createdAt: string; device: string }[];
+  photos: { id: number; potholeId: number; mime: string; kind: PhotoKind; createdAt: string; device: string; review?: PhotoReview }[];
   votes: { potholeId: number; device: string }[];
   reports: { potholeId: number; kind: ReportKind; device: string; createdAt: string }[];
 }
@@ -206,7 +224,7 @@ class JsonStore implements Store {
       ticketNumber: p.ticketNumber,
       source: p.source,
       votes: db.votes.filter((v) => v.potholeId === p.id).length,
-      photoCount: db.photos.filter((f) => f.potholeId === p.id).length,
+      photoCount: db.photos.filter((f) => f.potholeId === p.id && f.review !== "rejected").length,
       createdAt: p.createdAt,
       lastConfirmedAt: [p.createdAt, ...confirms].sort().pop()!,
       repairedAt: p.repairedAt,
@@ -251,7 +269,7 @@ class JsonStore implements Store {
       ticketFiledAt: p.ticketFiledAt,
       ticketClosedAt: p.ticketClosedAt,
       photos: db.photos
-        .filter((f) => f.potholeId === id)
+        .filter((f) => f.potholeId === id && f.review !== "rejected")
         .map((f) => ({ id: f.id, kind: f.kind, createdAt: f.createdAt })),
       mine: {
         voted: db.votes.some((v) => v.potholeId === id && v.device === device),
@@ -297,10 +315,47 @@ class JsonStore implements Store {
     });
   }
 
-  async getPhoto(photoId: number) {
+  async photoQueue(review: PhotoReview, limit: number) {
+    const db = await this.load();
+    return db.photos
+      .filter((f) => (f.review ?? "pending") === review)
+      .sort((a, b) => b.id - a.id)
+      .slice(0, limit)
+      .map((f) => {
+        const p = db.potholes.find((x) => x.id === f.potholeId);
+        return {
+          id: f.id,
+          potholeId: f.potholeId,
+          street: p?.street ?? "",
+          source: p?.source ?? "community",
+          kind: f.kind,
+          review: f.review ?? "pending",
+          createdAt: f.createdAt,
+          siblings: db.photos.filter((x) => x.potholeId === f.potholeId && x.id !== f.id && x.review !== "rejected").length,
+        };
+      });
+  }
+
+  reviewPhoto(photoId: number, review: PhotoReview) {
+    return this.write((db) => {
+      const f = db.photos.find((x) => x.id === photoId);
+      if (f) f.review = review;
+    });
+  }
+
+  deletePothole(potholeId: number) {
+    return this.write((db) => {
+      db.potholes = db.potholes.filter((p) => p.id !== potholeId);
+      db.photos = db.photos.filter((f) => f.potholeId !== potholeId);
+      db.votes = db.votes.filter((v) => v.potholeId !== potholeId);
+      db.reports = db.reports.filter((r) => r.potholeId !== potholeId);
+    });
+  }
+
+  async getPhoto(photoId: number, includeRejected = false) {
     const db = await this.load();
     const f = db.photos.find((x) => x.id === photoId);
-    if (!f) return null;
+    if (!f || (f.review === "rejected" && !includeRejected)) return null;
     try {
       return { data: await fs.readFile(path.join(this.dir, "uploads", String(photoId))), mime: f.mime };
     } catch {
@@ -430,6 +485,7 @@ create table if not exists photos (
   created_at timestamptz not null default now()
 );
 alter table photos add column if not exists kind text not null default 'before';
+alter table photos add column if not exists review text not null default 'pending';
 create index if not exists photos_pothole on photos(pothole_id);
 create table if not exists votes (
   pothole_id int not null references potholes(id) on delete cascade,
@@ -449,7 +505,7 @@ create table if not exists reports (
 const SUMMARY_SQL = `
 select p.*,
   (select count(*) from votes v where v.pothole_id = p.id)::int as votes,
-  (select count(*) from photos f where f.pothole_id = p.id)::int as photo_count,
+  (select count(*) from photos f where f.pothole_id = p.id and f.review <> 'rejected')::int as photo_count,
   greatest(p.created_at, (select max(r.created_at) from reports r where r.pothole_id = p.id and r.kind = 'still_there')) as last_confirmed_at
 from potholes p`;
 
@@ -539,7 +595,7 @@ class PgStore implements Store {
         exists(select 1 from reports r where r.pothole_id = $1 and r.device = $2 and r.kind = 'fixed') as my_fixed`,
       [id, device],
     );
-    const photos = await this.q("select id, kind, created_at from photos where pothole_id = $1 order by id", [id]);
+    const photos = await this.q("select id, kind, created_at from photos where pothole_id = $1 and review <> 'rejected' order by id", [id]);
     return {
       ...toSummary(row),
       description: row.description,
@@ -589,9 +645,38 @@ class PgStore implements Store {
     return row.id as number;
   }
 
-  async getPhoto(photoId: number) {
-    const [row] = await this.q("select data, mime from photos where id = $1", [photoId]);
-    return row ? { data: row.data as Buffer, mime: row.mime as string } : null;
+  async getPhoto(photoId: number, includeRejected = false) {
+    const [row] = await this.q("select data, mime, review from photos where id = $1", [photoId]);
+    if (!row || (row.review === "rejected" && !includeRejected)) return null;
+    return { data: row.data as Buffer, mime: row.mime as string };
+  }
+
+  async photoQueue(review: PhotoReview, limit: number) {
+    const rows = await this.q(
+      `select f.id, f.pothole_id, f.kind, f.review, f.created_at, p.street, p.source,
+        (select count(*) from photos g where g.pothole_id = f.pothole_id and g.id <> f.id and g.review <> 'rejected')::int as siblings
+       from photos f join potholes p on p.id = f.pothole_id
+       where f.review = $1 order by f.id desc limit $2`,
+      [review, limit],
+    );
+    return rows.map((r) => ({
+      id: r.id as number,
+      potholeId: r.pothole_id as number,
+      street: r.street as string,
+      source: r.source as PotholeSource,
+      kind: r.kind as PhotoKind,
+      review: r.review as PhotoReview,
+      createdAt: iso(r.created_at)!,
+      siblings: r.siblings as number,
+    }));
+  }
+
+  async reviewPhoto(photoId: number, review: PhotoReview) {
+    await this.q("update photos set review = $2 where id = $1", [photoId, review]);
+  }
+
+  async deletePothole(potholeId: number) {
+    await this.q("delete from potholes where id = $1", [potholeId]);
   }
 
   async toggleVote(potholeId: number, device: string) {
