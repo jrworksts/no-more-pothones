@@ -401,7 +401,8 @@ export default function App() {
         buzz(30);
         say(n > 0 ? `Scan complete: ${n} pothole${n === 1 ? "" : "s"} within a mile of you.` : "Scan complete: no known potholes within a mile. Be the first to report one.");
       }
-      if (find) runStarter("vote", here);
+      void find;
+      setTab("map");
     });
 
   /** After the walkthrough: ask in-game first, and only show the browser prompt if they tap Scan. */
@@ -410,7 +411,7 @@ export default function App() {
     try {
       state = (await navigator.permissions?.query({ name: "geolocation" as PermissionName }))?.state ?? "prompt";
     } catch {}
-    if (!navigator.geolocation || state === "denied") return find ? runStarter("vote", null) : undefined;
+    if (!navigator.geolocation || state === "denied") return setTab("map");
     if (state === "granted") return scanArea(find);
     setScanAsk({ find });
   };
@@ -535,50 +536,64 @@ export default function App() {
     } catch {}
   };
 
-  /** Point the player at a starter mission. */
-  const runStarter = (key: StarterKey, here: Spot | null = spot) => {
-    setPayoff(null);
-    if (key === "vote") {
-      setSelectedId(null);
-      if (here) {
-        setTab("near");
-        fly(here.lat, here.lng);
-        say("Tap the pothole you hate most, then hit Vote to fix first.");
-      } else {
-        setTab("map");
-        setSearchOpen(true);
-        say("Type your street, then tap the worst pothole on it.");
-      }
-    } else if (key === "check") {
-      setTab("map");
-      goNextCheck(spot ?? undefined);
-      say("Only answer if you've seen it this week.");
-    } else {
-      // Photo proof: open the nearest pothole that has no photo yet (a new report counts too).
-      const from = spot ?? (selectedId ? potholes.find((x) => x.id === selectedId) : null);
-      const pool = potholes.filter((x) => x.status !== "repaired" && x.photoCount === 0);
-      const near = from ? pool.sort((a, b) => distanceMeters(from.lat, from.lng, a.lat, a.lng) - distanceMeters(from.lat, from.lng, b.lat, b.lng))[0] : pool[0];
-      if (near) {
-        setTab("map");
-        open(near);
-        say("Add a photo when you're parked nearby. Or tap Report pothole for a new one.");
-      } else {
-        startReport();
-        say("Add a photo. Proof moves it up the list.");
-      }
-    }
-  };
-
+  /** Phones: camera first, then pin it where you're standing. Desktop: tap the map. */
+  const camRef = useRef<HTMLInputElement>(null);
+  const fixRef = useRef<Promise<{ lat: number; lng: number } | null> | null>(null);
+  const [shot, setShot] = useState<File[] | null>(null);
+  const [nudging, setNudging] = useState(false);
+  const getFix = () =>
+    new Promise<{ lat: number; lng: number } | null>((res) => {
+      if (!navigator.geolocation) return res(null);
+      navigator.geolocation.getCurrentPosition(
+        (pos) => res({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+        () => res(null),
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 },
+      );
+    });
   const startReport = () => {
     leaveIntro();
     setSelectedId(null);
     setTab("map");
-    setReporting(true);
     setDraft(null);
+    setShot(null);
+    setNudging(false);
+    const phone = typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
+    if (phone && camRef.current) {
+      fixRef.current = null;
+      // If location is already allowed, start the fix now so it matches where the photo is taken.
+      navigator.permissions
+        ?.query({ name: "geolocation" as PermissionName })
+        .then((st) => {
+          if (st.state === "granted" && !fixRef.current) fixRef.current = getFix();
+        })
+        .catch(() => {});
+      camRef.current.value = "";
+      camRef.current.click();
+      return;
+    }
+    setReporting(true);
+  };
+  const onShot = async (files: File[]) => {
+    if (!files.length) return;
+    track("camera_report");
+    setShot(files.slice(0, 4));
+    setReporting(true);
+    say("Got it. Pinning it to where you're standing…");
+    const fix = await (fixRef.current ?? getFix());
+    fixRef.current = null;
+    if (!fix) {
+      say("Couldn't get your location. Tap the spot on the map.");
+      return;
+    }
+    place(fix.lat, fix.lng);
+    fly(fix.lat, fix.lng);
+    say("Pinned where you're standing. Nudge it if it's off.");
   };
   const cancelReport = () => {
     setReporting(false);
     setDraft(null);
+    setShot(null);
+    setNudging(false);
   };
   const place = async (lat: number, lng: number) => {
     setDraft({ lat, lng, street: "" });
@@ -711,7 +726,7 @@ export default function App() {
       )}
 
       {!reporting && !selectedId && tab === "map" && nextStarter(player) && (
-        <StarterCard player={player} onGo={runStarter} />
+        <StarterCard player={player} />
       )}
 
       {!reporting && !selectedId && tab === "map" && !nextStarter(player) && (
@@ -760,6 +775,24 @@ export default function App() {
         />
       )}
 
+      <input
+        ref={camRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        hidden
+        onChange={(e) => onShot([...(e.target.files || [])])}
+      />
+
+      {reporting && draft && nudging && (
+        <div className="hint glass">
+          <Icon name="pin" /> Tap the exact spot of the pothole
+          <button className="cta small" onClick={() => setNudging(false)}>
+            Done
+          </button>
+        </div>
+      )}
+
       {reporting && !draft && (
         <div className="hint glass">
           <Icon name="pin" /> Tap the exact spot of the pothole
@@ -787,6 +820,9 @@ export default function App() {
       {reporting && draft && (
         <ReportForm
           draft={draft}
+          initialFiles={shot}
+          hidden={nudging}
+          onNudge={() => setNudging(true)}
           onCancel={cancelReport}
           onOpenExisting={open}
           onDone={async (id, withPhoto) => {
@@ -875,7 +911,7 @@ export default function App() {
             const { find } = scanAsk;
             setScanAsk(null);
             track("scan_no");
-            if (find) runStarter("vote", null);
+            setTab("map");
           }}
         />
       )}
@@ -926,8 +962,10 @@ export default function App() {
                   const near = payoff.near;
                   const nextKey = payoff.starter ? payoff.starter.next : nextStarter(player)?.key;
                   setPayoff(null);
-                  if (nextKey) runStarter(nextKey);
-                  else goNextCheck(near);
+                  if (nextKey) {
+                    setSelectedId(null);
+                    setTab("map");
+                  } else goNextCheck(near);
                 }}
               >
                 {payoff.starter?.next ? `Start mission ${STARTER.findIndex((m) => m.key === payoff.starter!.next) + 1}` : "Next mission"}{" "}
@@ -1180,17 +1218,12 @@ function AddressSearch({
 }
 
 function walkthrough(stats: Stats | null) {
-  const open = stats ? stats.byStatus.verified + stats.byStatus.scheduled + stats.byStatus.reported : null;
+  void stats;
   return [
     {
       kicker: "The mission",
       title: "Make Corpus Christi pothole-free.",
-      body:
-        open !== null
-          ? stats!.repaired > 0
-            ? `Our goal: track every pothole and work with private companies and the city to fix them as fast as possible, so Corpus Christi becomes the first pothole-free city in America. Right now: ${open} open, ${stats!.repaired} fixed since launch.`
-            : `Our goal: track every pothole and work with private companies and the city to fix them as fast as possible, so Corpus Christi becomes the first pothole-free city in America. We just launched with ${open} on the map, so you're one of the first to help.`
-          : "Our goal: track every pothole and work with private companies and the city to fix them as fast as possible, so Corpus Christi becomes the first pothole-free city in America.",
+      body: "Our goal: track every pothole and work with private companies and the city to fix them as fast as possible, so Corpus Christi becomes the first pothole-free city in America.",
       icon: "flame",
     },
     {
@@ -1228,7 +1261,7 @@ function ScanCard({ onScan, onSkip }: { onScan: () => void; onSkip: () => void }
           📍 Scan my area
         </button>
         <button className="text-btn" onClick={onSkip}>
-          I&apos;ll type my street
+          Not now
         </button>
       </div>
     </div>
@@ -1262,13 +1295,9 @@ function Explainer({ stats, onDone }: { stats: Stats | null; onDone: (find: bool
           ))}
         </div>
         <button className="cta wide" onClick={() => (last ? onDone(true) : setI(i + 1))}>
-          {last ? "Find my street" : "Next"} <Icon name="arrow" />
+          {last ? "Let's play" : "Next"} <Icon name="arrow" />
         </button>
-        {last ? (
-          <button className="text-btn" onClick={() => onDone(false)}>
-            Just look around
-          </button>
-        ) : i > 0 ? (
+        {i > 0 ? (
           <button className="text-btn" onClick={() => setI(i - 1)}>
             Back
           </button>
@@ -1281,7 +1310,7 @@ function Explainer({ stats, onDone }: { stats: Stats | null; onDone: (find: bool
 
 const ORDINAL = ["first", "second", "third"];
 
-function StarterCard({ player, onGo }: { player: Player; onGo: (k: StarterKey) => void }) {
+function StarterCard({ player }: { player: Player }) {
   const cur = nextStarter(player);
   if (!cur) return null;
   const i = STARTER.findIndex((m) => m.key === cur.key);
@@ -1291,12 +1320,13 @@ function StarterCard({ player, onGo }: { player: Player; onGo: (k: StarterKey) =
       <div className="quest-top">
         <span className="kicker purple">
           Mission {i + 1} of {STARTER.length}
+          <span className="quest-pips" aria-hidden>
+            {STARTER.map((m, j) => (
+              <i key={m.key} className={j < i ? "done" : j === i ? "now" : ""} />
+            ))}
+          </span>
         </span>
-        <span className="quest-pips" aria-hidden>
-          {STARTER.map((m, j) => (
-            <i key={m.key} className={j < i ? "done" : j === i ? "now" : ""} />
-          ))}
-        </span>
+        <span className="quest-xp">+{cur.xp} XP</span>
       </div>
       <span className="quest-eyebrow">{last ? "Your final mission" : `Your ${ORDINAL[i]} mission`}</span>
       <h3 className="quest-title display">{cur.title}</h3>
@@ -1308,12 +1338,6 @@ function StarterCard({ player, onGo }: { player: Player; onGo: (k: StarterKey) =
           </li>
         ))}
       </ol>
-      <div className="row quest-row">
-        <span className="quest-xp">+{cur.xp} XP</span>
-        <button className="cta small quest-go" onClick={() => onGo(cur.key)}>
-          {cur.go} <Icon name="arrow" />
-        </button>
-      </div>
       {last && <small className="muted">Finish it to earn the Founding Scout badge.</small>}
     </div>
   );
@@ -1902,11 +1926,17 @@ export const potholeName = (p: PotholeSummary) =>
 
 function ReportForm({
   draft,
+  initialFiles,
+  hidden,
+  onNudge,
   onCancel,
   onDone,
   onOpenExisting,
 }: {
   draft: Draft;
+  initialFiles: File[] | null;
+  hidden: boolean;
+  onNudge: () => void;
   onCancel: () => void;
   onDone: (id: number, withPhoto: boolean) => void;
   onOpenExisting: (p: PotholeSummary) => void;
@@ -1916,7 +1946,7 @@ function ReportForm({
   const [severity, setSeverity] = useState(5);
   const [street, setStreet] = useState(draft.street);
   const [ticketNumber, setTicketNumber] = useState("");
-  const [files, setFiles] = useState<File[]>([]);
+  const [files, setFiles] = useState<File[]>(initialFiles ?? []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [duplicate, setDuplicate] = useState<PotholeSummary | null>(null);
@@ -1951,7 +1981,7 @@ function ReportForm({
   };
 
   return (
-    <aside className="sheet glass clip">
+    <aside className="sheet glass clip" hidden={hidden}>
       <div className="sheet-head">
         <div>
           <span className="kicker orange">New report · +{XP.report} XP</span>
@@ -1961,7 +1991,12 @@ function ReportForm({
           <Icon name="close" />
         </button>
       </div>
-      <p className="muted small">Pin dropped. Tap the map again to move it.</p>
+      <p className="muted small pin-line">
+        {initialFiles ? "Pinned where you're standing." : "Pin dropped. Tap the map again to move it."}{" "}
+        <button className="text-btn" onClick={onNudge}>
+          Nudge the pin
+        </button>
+      </p>
 
       <label className="photo-drop">
         <Icon name="camera" size={26} />

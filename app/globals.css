@@ -609,3 +609,9 @@ button { -webkit-tap-highlight-color: transparent; }
 .scan-wrap { background: rgba(8, 12, 22, 0.72); backdrop-filter: blur(3px); }
 .scan-card { background: #151d31; }
 .scan-go { animation: goGlow 2s .6s ease-in-out infinite; }
+.quest-top .kicker { display: flex; align-items: center; gap: 10px; }
+.quest-top .quest-xp { font-size: 24px; }
+.quest-steps li { font-size: 14.5px; }
+.sheet[hidden] { display: none !important; }
+.pin-line .text-btn { display: inline; padding: 0; margin-left: 4px; color: var(--orange); font-weight: 700; }
+@media (max-width: 900px) { .toast { bottom: auto; top: 132px; max-width: calc(100% - 24px); text-align: center; } }
