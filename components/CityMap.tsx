@@ -105,11 +105,7 @@ export default function CityMap(props: Props) {
       ],
     });
     mapRef.current = map;
-    map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "top-right");
-    map.addControl(
-      new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: false }),
-      "top-right",
-    );
+    // No zoom/compass/locate buttons: pinch, drag and the in-game "Scan my area" cover it.
     const setSse = (v: number) => {
       if (tilesetRef.current) tilesetRef.current.options.maximumScreenSpaceError = v;
     };
