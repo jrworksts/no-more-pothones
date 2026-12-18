@@ -14,7 +14,7 @@ import type { PotholeSource, RoadOwner } from "./types";
 const UA = "NoMorePotholes/1.0 (+https://nomorepotholescc.com)";
 const TXDOT = "https://services.arcgis.com/KTcxiTD9dsQw4r7Z/arcgis/rest/services/TxDOT_Roadways/FeatureServer/0";
 const CITY = "https://services.arcgis.com/0J4ZNc4NaTguvRy0/arcgis/rest/services/OpenData/FeatureServer/23";
-const OVERPASS = "https://overpass-api.de/api/interpreter";
+const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"];
 
 const STATE = new Set(["IH", "US", "SH", "FM", "RM", "SL", "SS", "BU", "BI", "BS", "BF", "PR", "PA", "UA", "UP", "RE", "SA"]);
 const PREFIX_NAME: Record<string, string> = { IH: "I-", US: "US ", SH: "SH ", FM: "FM ", SL: "Loop ", SS: "Spur ", PR: "Park Rd ", BU: "Bus. US ", BI: "Bus. I-", BS: "Bus. SH " };
@@ -68,14 +68,22 @@ function pick(hits: Hit[], street: string) {
 
 async function osmPrivate(lat: number, lng: number): Promise<boolean | null> {
   const q = `[out:json][timeout:10];(way(around:${NEAR},${lat},${lng})[highway];way(around:5,${lat},${lng})[amenity=parking];);out tags;`;
-  const res = await fetch(OVERPASS, {
-    method: "POST",
-    headers: { "User-Agent": UA, "Content-Type": "application/x-www-form-urlencoded" },
-    body: "data=" + encodeURIComponent(q),
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!res.ok) throw new Error(`overpass ${res.status}`);
-  const ways: { tags: Record<string, string> }[] = (await res.json()).elements || [];
+  let ways: { tags: Record<string, string> }[] | null = null;
+  for (const url of OVERPASS) {
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "User-Agent": UA, "Content-Type": "application/x-www-form-urlencoded" },
+        body: "data=" + encodeURIComponent(q),
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res.ok) continue;
+      ways = (await res.json()).elements || [];
+      break;
+    } catch {}
+  }
+  // Both mirrors down: don't guess "unknown" forever, try again on the next run.
+  if (!ways) throw new Error("overpass unavailable");
   if (!ways.length) return null;
   const isPrivate = (t: Record<string, string>) =>
     t.amenity === "parking" ||
@@ -107,7 +115,7 @@ export async function lookupRoadOwner(lat: number, lng: number, street: string, 
     return { owner: "city" as RoadOwner, name: title(cityHit?.name || txHit?.name || street) };
   }
   if (txHit?.prefix === "CR") return { owner: "county" as RoadOwner, name: title(txHit.name) };
-  const priv = await osmPrivate(lat, lng).catch(() => null);
+  const priv = await osmPrivate(lat, lng);
   if (priv) return { owner: "private" as RoadOwner, name: "" };
   return { owner: "unknown" as RoadOwner, name: "" };
 }
