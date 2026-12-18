@@ -1098,9 +1098,9 @@ function walkthrough(stats: Stats | null) {
       body:
         open !== null
           ? stats!.repaired > 0
-            ? `We put every pothole we know about on one map and follow each one until it's fixed. Right now: ${open} open, ${stats!.repaired} fixed since launch.`
-            : `We put every pothole we know about on one map and follow each one until it's fixed. We just launched with ${open} on the map, so you're one of the first to help.`
-          : "We put every pothole we know about on one map and follow each one until it's fixed.",
+            ? `Our goal: track every pothole and work with private companies and the city to fix them as fast as possible, so Corpus Christi becomes the first pothole-free city in America. Right now: ${open} open, ${stats!.repaired} fixed since launch.`
+            : `Our goal: track every pothole and work with private companies and the city to fix them as fast as possible, so Corpus Christi becomes the first pothole-free city in America. We just launched with ${open} on the map, so you're one of the first to help.`
+          : "Our goal: track every pothole and work with private companies and the city to fix them as fast as possible, so Corpus Christi becomes the first pothole-free city in America.",
       icon: "flame",
     },
     {
