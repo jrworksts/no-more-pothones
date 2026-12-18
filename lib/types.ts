@@ -46,6 +46,9 @@ export interface PotholeSummary {
   /** Last time anyone confirmed it is still there (or the report time). */
   lastConfirmedAt: string;
   repairedAt: string | null;
+  roadOwner: RoadOwner;
+  /** e.g. "SH 358" or "Staples St", from the road data. */
+  roadName: string;
 }
 
 export type PhotoKind = "before" | "after";
@@ -83,6 +86,8 @@ export interface NewPothole {
 }
 
 export type PotholeSource = "community" | "city";
+/** Who maintains the road: decides who can fix it. "" = not checked yet. */
+export type RoadOwner = "city" | "txdot" | "county" | "private" | "unknown" | "";
 
 export interface AdminUpdate {
   status?: Status;

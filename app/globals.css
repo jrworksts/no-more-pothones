@@ -615,3 +615,8 @@ button { -webkit-tap-highlight-color: transparent; }
 .sheet[hidden] { display: none !important; }
 .pin-line .text-btn { display: inline; padding: 0; margin-left: 4px; color: var(--orange); font-weight: 700; }
 @media (max-width: 900px) { .toast { bottom: auto; top: 132px; max-width: calc(100% - 24px); text-align: center; } }
+
+/* ---------- Road owner tag ---------- */
+.road-owner { margin: 6px 0 2px; padding: 8px 10px; border-left: 3px solid var(--c); background: rgba(255,245,223,.05); border-radius: 0 8px 8px 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 1.35; }
+.road-owner b { color: var(--c); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; }
+.road-owner span { opacity: .85; }

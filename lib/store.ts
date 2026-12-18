@@ -10,6 +10,7 @@ import {
   PhotoKind,
   PotholeDetail,
   PotholeSource,
+  RoadOwner,
   PotholeSummary,
   REPAIR_THRESHOLD,
   ReportKind,
@@ -33,6 +34,9 @@ export interface Store {
   addReport(potholeId: number, kind: ReportKind, device: string): Promise<void>;
   adminUpdate(potholeId: number, u: AdminUpdate): Promise<void>;
   stats(): Promise<Stats>;
+  /** Potholes whose road owner hasn't been looked up yet. */
+  untagged(limit: number): Promise<{ id: number; lat: number; lng: number; street: string; source: PotholeSource }[]>;
+  setRoadOwner(id: number, owner: RoadOwner, name: string): Promise<void>;
 }
 
 /* ------------------------------------------------------------------ */
@@ -123,6 +127,8 @@ interface JsonPothole extends NewPothole {
   createdAt: string;
   repairedAt: string | null;
   device: string;
+  roadOwner?: RoadOwner;
+  roadName?: string;
 }
 interface JsonDb {
   seq: { pothole: number; photo: number };
@@ -204,12 +210,29 @@ class JsonStore implements Store {
       createdAt: p.createdAt,
       lastConfirmedAt: [p.createdAt, ...confirms].sort().pop()!,
       repairedAt: p.repairedAt,
+      roadOwner: p.roadOwner ?? "",
+      roadName: p.roadName ?? "",
     };
   }
 
   async list() {
     const db = await this.load();
     return db.potholes.map((p) => this.summary(db, p));
+  }
+
+  async untagged(limit: number) {
+    const db = await this.load();
+    return db.potholes
+      .filter((p) => !p.roadOwner)
+      .slice(0, limit)
+      .map((p) => ({ id: p.id, lat: p.lat, lng: p.lng, street: p.street, source: p.source }));
+  }
+
+  setRoadOwner(id: number, owner: RoadOwner, name: string) {
+    return this.write((db) => {
+      const p = db.potholes.find((x) => x.id === id);
+      if (p) Object.assign(p, { roadOwner: owner, roadName: name });
+    });
   }
 
   async get(id: number, device: string): Promise<PotholeDetail | null> {
@@ -394,6 +417,8 @@ alter table potholes add column if not exists ticket_number text not null defaul
 alter table potholes add column if not exists ticket_filed_at timestamptz;
 alter table potholes add column if not exists ticket_closed_at timestamptz;
 alter table potholes add column if not exists source text not null default 'community';
+alter table potholes add column if not exists road_owner text not null default '';
+alter table potholes add column if not exists road_name text not null default '';
 create index if not exists potholes_ticket on potholes(ticket_number);
 update potholes set status = 'verified', funded = true where status = 'funded';
 create table if not exists photos (
@@ -449,6 +474,8 @@ const toSummary = (r: Row): PotholeSummary => ({
   createdAt: iso(r.created_at)!,
   lastConfirmedAt: iso(r.last_confirmed_at)!,
   repairedAt: iso(r.repaired_at),
+  roadOwner: r.road_owner ?? "",
+  roadName: r.road_name ?? "",
 });
 
 class PgStore implements Store {
@@ -488,6 +515,15 @@ class PgStore implements Store {
 
   async list() {
     return (await this.q(SUMMARY_SQL + " order by p.id")).map(toSummary);
+  }
+
+  async untagged(limit: number) {
+    const rows = await this.q("select id, lat, lng, street, source from potholes where road_owner = '' order by id limit $1", [limit]);
+    return rows.map((r) => ({ id: r.id as number, lat: r.lat as number, lng: r.lng as number, street: r.street as string, source: r.source as PotholeSource }));
+  }
+
+  async setRoadOwner(id: number, owner: RoadOwner, name: string) {
+    await this.q("update potholes set road_owner = $2, road_name = $3 where id = $1", [id, owner, name.slice(0, 80)]);
   }
 
   async get(id: number, device: string): Promise<PotholeDetail | null> {

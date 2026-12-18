@@ -9,6 +9,7 @@ import {
   PotholeDetail,
   PotholeSummary,
   REPAIR_THRESHOLD,
+  RoadOwner,
   Stats,
   TICKET_LABEL,
   VERIFY_THRESHOLD,
@@ -1945,6 +1946,28 @@ export const potholeName = (p: PotholeSummary) =>
 
 /* ---------------------------------------------------------------- */
 
+const ROAD_OWNER: Record<Exclude<RoadOwner, "">, { label: string; who: string; color: string }> = {
+  city: { label: "City street", who: "The City of Corpus Christi fixes this road.", color: "#76F2B2" },
+  txdot: { label: "State highway", who: "TxDOT (the state) fixes this road, not the city.", color: "#FFC940" },
+  county: { label: "County road", who: "Nueces County fixes this road.", color: "#CE8AFF" },
+  private: { label: "Private property", who: "A private lot or road: the owner fixes it, and a private contractor can do the work.", color: "#FF7800" },
+  unknown: { label: "Owner not sure yet", who: "We couldn't tell who maintains this spot from the road maps.", color: "rgba(255,245,223,.6)" },
+};
+
+function RoadOwnerTag({ owner, name }: { owner: RoadOwner; name: string }) {
+  if (!owner) return null;
+  const m = ROAD_OWNER[owner];
+  return (
+    <p className="road-owner" style={{ ["--c" as string]: m.color }}>
+      <b>
+        {m.label}
+        {name && owner === "txdot" ? ` · ${name}` : ""}
+      </b>
+      <span>{m.who}</span>
+    </p>
+  );
+}
+
 function ReportForm({
   draft,
   initialFiles,
@@ -2273,6 +2296,7 @@ function MissionSheet({
       <p className="persona">
         aka <b>{nickname(d)}</b>. <i>{oneLiner(d)}</i>
       </p>
+      <RoadOwnerTag owner={d.roadOwner} name={d.roadName} />
       <div className="row">
         <button className={`follow-btn big ${following ? "on" : ""}`} onClick={onFollow}>
           {following ? <Icon name="check" size={16} /> : <Icon name="plus" size={16} />}

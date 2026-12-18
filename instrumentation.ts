@@ -7,6 +7,12 @@ export async function register() {
     setTimeout(() => syncCityWorkOrders(), 20_000);
     setInterval(() => syncCityWorkOrders(), hours * 3600_000);
   }
+  if (process.env.ROAD_OWNER !== "off") {
+    const { tagRoadOwners } = await import("./lib/roadOwner");
+    const run = () => tagRoadOwners().catch((e) => console.error("[road-owner]", e));
+    setTimeout(run, 30_000);
+    setInterval(run, 10 * 60_000);
+  }
   if (process.env.ALERTS !== "off") {
     const { runAlerts } = await import("./lib/alerts");
     const run = () => runAlerts().catch((e) => console.error("[alerts]", e));
