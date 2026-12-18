@@ -57,6 +57,10 @@ export interface Store {
   deletePothole(potholeId: number): Promise<void>;
   toggleVote(potholeId: number, device: string): Promise<boolean>;
   addReport(potholeId: number, kind: ReportKind, device: string): Promise<void>;
+  /** How many reports of this kind a device made in the last `hours`. */
+  recentReports(device: string, kind: ReportKind, hours: number): Promise<number>;
+  /** True when the device uploaded a (not rejected) photo of this kind on the pothole within `hours`. */
+  hasRecentPhoto(potholeId: number, device: string, kind: PhotoKind, hours: number): Promise<boolean>;
   adminUpdate(potholeId: number, u: AdminUpdate): Promise<void>;
   stats(): Promise<Stats>;
   /** Potholes whose road owner hasn't been looked up yet. */
@@ -351,6 +355,20 @@ class JsonStore implements Store {
     });
   }
 
+  async recentReports(device: string, kind: ReportKind, hours: number) {
+    const db = await this.load();
+    const since = Date.now() - hours * 3600_000;
+    return db.reports.filter((r) => r.device === device && r.kind === kind && Date.parse(r.createdAt) >= since).length;
+  }
+
+  async hasRecentPhoto(potholeId: number, device: string, kind: PhotoKind, hours: number) {
+    const db = await this.load();
+    const since = Date.now() - hours * 3600_000;
+    return db.photos.some(
+      (f) => f.potholeId === potholeId && f.device === device && f.kind === kind && f.review !== "rejected" && Date.parse(f.createdAt) >= since,
+    );
+  }
+
   async deviceProgress(device: string) {
     const db = await this.load();
     const own = new Set(db.potholes.filter((p) => p.device === device).map((p) => p.id));
@@ -372,6 +390,9 @@ class JsonStore implements Store {
       if (!f) return;
       f.aiNote = note;
       if (review && (f.review ?? "pending") === "pending") f.review = review;
+      // A rejected "after" photo takes back that device's "fixed" mark.
+      if (review === "rejected" && f.kind === "after")
+        db.reports = db.reports.filter((r) => !(r.potholeId === f.potholeId && r.device === f.device && r.kind === "fixed"));
     });
   }
 
@@ -709,6 +730,22 @@ class PgStore implements Store {
     await this.q("update photos set review = $2 where id = $1", [photoId, review]);
   }
 
+  async recentReports(device: string, kind: ReportKind, hours: number) {
+    const [r] = await this.q(
+      "select count(*)::int as n from reports where device = $1 and kind = $2 and created_at > now() - make_interval(hours => $3)",
+      [device, kind, hours],
+    );
+    return r.n as number;
+  }
+
+  async hasRecentPhoto(potholeId: number, device: string, kind: PhotoKind, hours: number) {
+    const rows = await this.q(
+      "select 1 from photos where pothole_id = $1 and device = $2 and kind = $3 and review <> 'rejected' and created_at > now() - make_interval(hours => $4) limit 1",
+      [potholeId, device, kind, hours],
+    );
+    return rows.length > 0;
+  }
+
   async deviceProgress(device: string) {
     const [r] = await this.q(
       `select
@@ -726,10 +763,13 @@ class PgStore implements Store {
   }
 
   async setAiResult(photoId: number, note: string, review: PhotoReview | null) {
-    await this.q(
-      "update photos set ai_note = $2, review = case when $3::text is not null and review = 'pending' then $3::text else review end where id = $1",
+    const [f] = await this.q(
+      "update photos set ai_note = $2, review = case when $3::text is not null and review = 'pending' then $3::text else review end where id = $1 returning pothole_id, device, kind, review",
       [photoId, note, review],
     );
+    // A rejected "after" photo takes back that device's "fixed" mark.
+    if (f && f.review === "rejected" && f.kind === "after")
+      await this.q("delete from reports where pothole_id = $1 and device = $2 and kind = 'fixed'", [f.pothole_id, f.device]);
   }
 
   async deletePothole(potholeId: number) {

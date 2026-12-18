@@ -1146,6 +1146,10 @@ export default function App() {
               updatePlayer((p) => follow(markChecked(p, d.id), d));
             if (action === "verify") return celebrate("verify", "Mission complete", d.id, "check");
             if (action === "fixed") return celebrate("verify", `Repair reported. ${REPAIR_THRESHOLD} neighbors turn it green`, d.id, "check");
+            if (action === "fixed_nophoto") {
+              updatePlayer((p) => follow(markChecked(p, d.id), d));
+              say(`Marked fixed. No points without a photo, but it counts toward the ${REPAIR_THRESHOLD} neighbors.`);
+            }
             if (action === "photo") return celebrate("photo", "Evidence added", d.id, "report");
             if (action === "repaired") return celebrate("repair", "One down, Corpus", d.id);
             if (action === "vote") voteFx();
@@ -2639,7 +2643,7 @@ function ReportForm({
 
 /* ---------------------------------------------------------------- */
 
-type SheetAction = "verify" | "fixed" | "photo" | "repaired" | "vote" | "other";
+type SheetAction = "verify" | "fixed" | "fixed_nophoto" | "photo" | "repaired" | "vote" | "other";
 
 function EmailMe({ mail }: { mail: { on: boolean; saved: string; send: (email: string) => Promise<boolean> } }) {
   const [open, setOpen] = useState(false);
@@ -2704,6 +2708,8 @@ function MissionSheet({
   const [busy, setBusy] = useState(false);
   const [lightbox, setLightbox] = useState<number | null>(null);
   const [uploadKind, setUploadKind] = useState<PhotoKind>("before");
+  const [fixAsk, setFixAsk] = useState(false);
+  const fixingRef = useRef(false);
   const [more, setMore] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -2726,7 +2732,7 @@ function MissionSheet({
     try {
       const next = await fn();
       const became = d.status !== "repaired" && next.status === "repaired";
-      onChanged(next, became ? "repaired" : action);
+      onChanged(next, became && action !== "fixed_nophoto" ? "repaired" : action);
     } catch (e) {
       say((e as Error).message);
     } finally {
@@ -2748,7 +2754,36 @@ function MissionSheet({
         }),
       kind === "still_there" ? "verify" : kind === "fixed" ? "fixed" : "other",
     );
+  /** "It's fixed" without a photo: allowed when you're standing near it, but earns no points. */
+  const fixedHere = () => {
+    setFixAsk(false);
+    if (!navigator.geolocation) return say("Your phone can't share its location, so snap a photo instead.");
+    setBusy(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) =>
+        act(
+          () =>
+            api<PotholeDetail>(`/api/potholes/${d.id}/reports`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ kind: "fixed", lat: pos.coords.latitude, lng: pos.coords.longitude }),
+            }),
+          "fixed_nophoto",
+        ),
+      () => {
+        setBusy(false);
+        say("We need your location to mark it fixed without a photo.");
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 },
+    );
+  };
+  const snapFix = () => {
+    setFixAsk(false);
+    fixingRef.current = true;
+    pickPhoto("after");
+  };
   const pickPhoto = (kind: PhotoKind) => {
+    if (kind !== "after") fixingRef.current = false;
     setUploadKind(kind);
     fileRef.current?.click();
   };
@@ -2758,8 +2793,16 @@ function MissionSheet({
       fd.set("photo", await shrinkPhoto(file));
       fd.set("kind", uploadKind);
       await api(`/api/potholes/${d.id}/photos`, { method: "POST", body: fd });
+      if (fixingRef.current && uploadKind === "after" && !d.mine.fixed) {
+        fixingRef.current = false;
+        return api<PotholeDetail>(`/api/potholes/${d.id}/reports`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind: "fixed" }),
+        });
+      }
       return reload();
-    }, "photo");
+    }, fixingRef.current && uploadKind === "after" && !d.mine.fixed ? "fixed" : "photo");
   const share = async () => {
     const url = `${window.location.origin}/?p=${d.id}`;
     const text =
@@ -2867,10 +2910,20 @@ function MissionSheet({
             <button className="answer still" disabled={busy || answered} onClick={() => report("still_there")}>
               <Icon name="alert" size={22} /> {answered ? "Confirmed" : "Still there"}
             </button>
-            <button className="answer fixed" disabled={busy || d.mine.fixed} onClick={() => report("fixed")}>
+            <button className="answer fixed" disabled={busy || d.mine.fixed} onClick={() => setFixAsk(!fixAsk)}>
               <Icon name="check" size={22} /> {d.mine.fixed ? `Fixed ${d.fixedCount}/${REPAIR_THRESHOLD}` : "Looks fixed"}
             </button>
           </div>
+          {fixAsk && !d.mine.fixed && (
+            <div className="fix-ask">
+              <button className="cta small" disabled={busy} onClick={snapFix}>
+                <Icon name="camera" size={16} /> Snap the fixed spot <b>+{XP.verify} XP</b>
+              </button>
+              <button className="text-btn" disabled={busy} onClick={fixedHere}>
+                Can&apos;t get a photo? I&apos;m right here (no points)
+              </button>
+            </div>
+          )}
           <div className="row center small-links">
             <button className="text-btn" onClick={onNext}>
               Can&apos;t tell

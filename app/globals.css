@@ -685,3 +685,5 @@ button { -webkit-tap-highlight-color: transparent; }
 .prize-claims table.claims { width: 100%; border-collapse: collapse; }
 .prize-claims td { padding: 8px 6px; border-bottom: 1px solid rgba(255,245,223,.1); vertical-align: middle; }
 .prize-claims tr.sent { opacity: .55; }
+.fix-ask { display: flex; flex-direction: column; align-items: stretch; gap: 6px; margin: 8px 0 2px; padding: 10px; border: 1px solid rgba(118,242,178,.35); border-radius: 10px; background: rgba(118,242,178,.07); animation: pop .3s both; }
+.fix-ask .cta b { margin-left: 6px; color: var(--navy, #101727); opacity: .85; }
