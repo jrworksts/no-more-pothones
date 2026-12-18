@@ -77,8 +77,8 @@ import MapGuard from "./MapGuard";
 const CityMap = dynamic(() => import("./CityMap"), { ssr: false, loading: () => <div className="map" /> });
 const HAS_GOOGLE_3D = Boolean(process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY);
 /** Opening clip; empty string turns it off. */
-const INTRO_VIDEO =
-  "https://d8j0ntlcm91z4.cloudfront.net/user_30cCjJCkTzlG527Z8esr6wNSE2f/hf_20261217_154715_679e5828-5691-451c-8329-3e5a9d154207.mp4";
+// Self-hosted copy of the Higgsfield "Option B" clip with the real skyline and new Harbor Bridge composited in.
+const INTRO_VIDEO = "/art/intro.mp4";
 /** Second where the clip's frame lines up with the key art; the clip holds there. */
 const CLIP_STOP = 4.0;
 
