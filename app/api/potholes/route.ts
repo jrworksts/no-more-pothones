@@ -42,7 +42,9 @@ export async function POST(req: Request) {
     },
     device.id,
   );
-  for (const b of buffers) await store.addPhoto(id, b.buf, b.mime, "before", device.id);
+  const photoIds: number[] = [];
+  for (const b of buffers) photoIds.push(await store.addPhoto(id, b.buf, b.mime, "before", device.id));
+  if (photoIds.length) void import("@/lib/photoCheck").then((m) => m.checkSoon(photoIds)).catch(() => {});
   if (process.env.ROAD_OWNER !== "off") void import("@/lib/roadOwner").then((m) => m.tagRoadOwners(5)).catch(() => {});
   return withDevice(json({ id }, { status: 201 }), device);
 }

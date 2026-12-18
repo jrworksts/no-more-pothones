@@ -32,6 +32,7 @@ export interface QueuedPhoto {
   source: PotholeSource;
   kind: PhotoKind;
   review: PhotoReview;
+  aiNote: string | null;
   createdAt: string;
   /** Other photos on the same pothole that aren't rejected. */
   siblings: number;
@@ -46,6 +47,10 @@ export interface Store {
   /** Moderation: photos waiting for review (or with another review state), newest first. */
   photoQueue(review: PhotoReview, limit: number): Promise<QueuedPhoto[]>;
   reviewPhoto(photoId: number, review: PhotoReview): Promise<void>;
+  /** Pending photos the AI check hasn't looked at yet, oldest first. */
+  aiUnchecked(limit: number): Promise<number[]>;
+  /** Records the AI check's note, and its verdict when it was sure. */
+  setAiResult(photoId: number, note: string, review: PhotoReview | null): Promise<void>;
   /** Spam or fake report: removes the pothole and everything attached to it. */
   deletePothole(potholeId: number): Promise<void>;
   toggleVote(potholeId: number, device: string): Promise<boolean>;
@@ -151,7 +156,7 @@ interface JsonPothole extends NewPothole {
 interface JsonDb {
   seq: { pothole: number; photo: number };
   potholes: JsonPothole[];
-  photos: { id: number; potholeId: number; mime: string; kind: PhotoKind; createdAt: string; device: string; review?: PhotoReview }[];
+  photos: { id: number; potholeId: number; mime: string; kind: PhotoKind; createdAt: string; device: string; review?: PhotoReview; aiNote?: string }[];
   votes: { potholeId: number; device: string }[];
   reports: { potholeId: number; kind: ReportKind; device: string; createdAt: string }[];
 }
@@ -330,6 +335,7 @@ class JsonStore implements Store {
           source: p?.source ?? "community",
           kind: f.kind,
           review: f.review ?? "pending",
+          aiNote: f.aiNote ?? null,
           createdAt: f.createdAt,
           siblings: db.photos.filter((x) => x.potholeId === f.potholeId && x.id !== f.id && x.review !== "rejected").length,
         };
@@ -340,6 +346,20 @@ class JsonStore implements Store {
     return this.write((db) => {
       const f = db.photos.find((x) => x.id === photoId);
       if (f) f.review = review;
+    });
+  }
+
+  async aiUnchecked(limit: number) {
+    const db = await this.load();
+    return db.photos.filter((f) => (f.review ?? "pending") === "pending" && !f.aiNote).slice(0, limit).map((f) => f.id);
+  }
+
+  setAiResult(photoId: number, note: string, review: PhotoReview | null) {
+    return this.write((db) => {
+      const f = db.photos.find((x) => x.id === photoId);
+      if (!f) return;
+      f.aiNote = note;
+      if (review && (f.review ?? "pending") === "pending") f.review = review;
     });
   }
 
@@ -486,6 +506,7 @@ create table if not exists photos (
 );
 alter table photos add column if not exists kind text not null default 'before';
 alter table photos add column if not exists review text not null default 'pending';
+alter table photos add column if not exists ai_note text;
 create index if not exists photos_pothole on photos(pothole_id);
 create table if not exists votes (
   pothole_id int not null references potholes(id) on delete cascade,
@@ -653,7 +674,7 @@ class PgStore implements Store {
 
   async photoQueue(review: PhotoReview, limit: number) {
     const rows = await this.q(
-      `select f.id, f.pothole_id, f.kind, f.review, f.created_at, p.street, p.source,
+      `select f.id, f.pothole_id, f.kind, f.review, f.ai_note, f.created_at, p.street, p.source,
         (select count(*) from photos g where g.pothole_id = f.pothole_id and g.id <> f.id and g.review <> 'rejected')::int as siblings
        from photos f join potholes p on p.id = f.pothole_id
        where f.review = $1 order by f.id desc limit $2`,
@@ -666,6 +687,7 @@ class PgStore implements Store {
       source: r.source as PotholeSource,
       kind: r.kind as PhotoKind,
       review: r.review as PhotoReview,
+      aiNote: (r.ai_note as string) ?? null,
       createdAt: iso(r.created_at)!,
       siblings: r.siblings as number,
     }));
@@ -673,6 +695,18 @@ class PgStore implements Store {
 
   async reviewPhoto(photoId: number, review: PhotoReview) {
     await this.q("update photos set review = $2 where id = $1", [photoId, review]);
+  }
+
+  async aiUnchecked(limit: number) {
+    const rows = await this.q("select id from photos where review = 'pending' and ai_note is null order by id limit $1", [limit]);
+    return rows.map((r) => r.id as number);
+  }
+
+  async setAiResult(photoId: number, note: string, review: PhotoReview | null) {
+    await this.q(
+      "update photos set ai_note = $2, review = case when $3::text is not null and review = 'pending' then $3::text else review end where id = $1",
+      [photoId, note, review],
+    );
   }
 
   async deletePothole(potholeId: number) {

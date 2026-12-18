@@ -19,6 +19,12 @@ export async function register() {
     setTimeout(run, 90_000);
     setInterval(run, 10 * 60_000);
   }
+  if (process.env.PHOTO_CHECK !== "off" && process.env.ANTHROPIC_API_KEY) {
+    const { checkBacklog } = await import("./lib/photoCheck");
+    const run = () => checkBacklog().catch((e) => console.error("[photo-check]", e));
+    setTimeout(run, 45_000);
+    setInterval(run, 15 * 60_000);
+  }
   if (process.env.ALERTS !== "off") {
     const { runAlerts } = await import("./lib/alerts");
     const run = () => runAlerts().catch((e) => console.error("[alerts]", e));

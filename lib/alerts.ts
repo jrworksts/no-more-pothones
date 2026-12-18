@@ -50,6 +50,14 @@ async function send(to: string, subject: string, html: string, text: string, uns
   });
 }
 
+/** Plain email to the site owner (REVIEW_EMAIL, else the SMTP mailbox itself). */
+export async function sendOwner(subject: string, html: string, text: string) {
+  if (!mailEnabled()) return false;
+  const to = process.env.REVIEW_EMAIL || process.env.SMTP_USER!;
+  await mailer().sendMail({ from: { name: FROM_NAME, address: process.env.MAIL_FROM || process.env.SMTP_USER! }, to, subject, html, text });
+  return true;
+}
+
 /* ------------------------------ storage ------------------------------ */
 
 export interface Sub {

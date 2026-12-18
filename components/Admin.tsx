@@ -403,6 +403,7 @@ interface QueuedPhoto {
   kind: string;
   createdAt: string;
   siblings: number;
+  aiNote: string | null;
 }
 
 /** Every new photo lands here. Keep the real potholes, reject the rest (they vanish from the map). */
@@ -433,8 +434,9 @@ function PhotoReview({ token, onChanged }: { token: string; onChanged: () => voi
         Photo review {list.length > 0 && <span className="pill">{list.length} to check</span>}
       </h2>
       <p className="muted small">
-        New photos show on the map right away. Check that each one is really a pothole. <b>Not a pothole</b> hides the photo
-        everywhere. <b>Delete report</b> removes a fake resident report and its pin entirely.
+        The AI checks every new photo automatically: real potholes are approved and clear junk is hidden. Only the ones it
+        can't decide on wait here (you also get an email). <b>Not a pothole</b> hides the photo everywhere. <b>Delete report</b>{" "}
+        removes a fake resident report and its pin entirely.
       </p>
       {list.length === 0 && <p className="muted">All caught up. No photos waiting.</p>}
       <div className="photo-grid">
@@ -450,6 +452,7 @@ function PhotoReview({ token, onChanged }: { token: string; onChanged: () => voi
               <span className="muted small">
                 {f.kind === "after" ? "Repair photo" : "Pothole photo"} · {daysSince(f.createdAt) === 0 ? "today" : `${daysSince(f.createdAt)}d ago`}
               </span>
+              <span className="muted small">{f.aiNote ? `🤖 ${f.aiNote.replace(/^unsure: /, "Unsure: ")}` : "🤖 Not checked yet"}</span>
               <span className="row">
                 <button className="primary" disabled={busy === f.id} onClick={() => act(f, { photoId: f.id, review: "ok" })}>
                   ✓ Pothole
