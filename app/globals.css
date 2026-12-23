@@ -687,3 +687,43 @@ button { -webkit-tap-highlight-color: transparent; }
 .prize-claims tr.sent { opacity: .55; }
 .fix-ask { display: flex; flex-direction: column; align-items: stretch; gap: 6px; margin: 8px 0 2px; padding: 10px; border: 1px solid rgba(118,242,178,.35); border-radius: 10px; background: rgba(118,242,178,.07); animation: pop .3s both; }
 .fix-ask .cta b { margin-left: 6px; color: var(--navy, #101727); opacity: .85; }
+
+/* ---------- Player leaderboard ---------- */
+.board-switch button.on { background: var(--orange); color: #1a0d00; }
+.my-rank { flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 12px 14px; border: 1.5px solid var(--orange); border-radius: 10px; background: linear-gradient(150deg, rgba(255,120,0,.18), rgba(206,138,255,.1)); }
+.my-rank-top { display: flex; align-items: center; gap: 12px; width: 100%; }
+.my-pos { font-size: 42px; color: var(--orange); }
+.my-rank strong { display: block; font-size: 16px; overflow-wrap: anywhere; }
+.my-rank small { color: var(--muted); font-size: 12.5px; }
+.my-rank p { margin: 0; font-size: 14px; }
+.my-rank .text-btn { font-size: 13.5px; }
+.name-form { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
+.name-form input { flex: 1; min-width: 0; font-size: 16px; }
+.name-form small { flex-basis: 100%; }
+.name-form small.error { color: #ff9b9b; }
+.race-clock { margin: 0; font-size: 12.5px; color: var(--muted); }
+.race-clock b { color: var(--purple); margin-right: 4px; }
+.podium { flex: none; list-style: none; margin: 4px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; align-items: end; }
+.podium li { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 6px; text-align: center; border-radius: 10px 10px 4px 4px; border: 1px solid var(--line); border-top: 3px solid var(--c); background: linear-gradient(180deg, color-mix(in srgb, var(--c) 22%, transparent), rgba(255,245,223,.03)); animation: rise .4s ease both; }
+.podium .p1 { --c: #FFC940; order: 2; padding: 14px 6px 26px; animation-delay: .3s; }
+.podium .p2 { --c: #C9D3E6; order: 1; padding-bottom: 16px; animation-delay: .15s; }
+.podium .p3 { --c: #E08A4B; order: 3; }
+.podium li.mine { box-shadow: 0 0 0 1.5px var(--orange); }
+.podium .medal { font-size: 28px; line-height: 1; }
+.podium .p1 .medal { font-size: 38px; }
+.podium strong { font-size: 13px; line-height: 1.2; overflow-wrap: anywhere; }
+.podium b, .leader-list .pts { font-family: var(--font-display), Impact, sans-serif; font-style: italic; font-weight: 400; font-size: 22px; }
+.podium b { color: var(--c); }
+.leader-list li { gap: 10px; }
+.leader-list li:first-child .pos { color: var(--muted); }
+.leader-list li.mine .pos { color: var(--orange); }
+.leader-list strong { overflow-wrap: anywhere; }
+.leader-list.out-of-view { border-top: 1px dashed var(--line); padding-top: 10px; }
+.props-btn { flex: none; min-height: 34px; padding: 4px 9px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255,245,223,.06); font-size: 13px; font-weight: 700; white-space: nowrap; }
+.props-btn.on { border-color: #FFC940; color: #FFC940; background: rgba(255,201,64,.14); }
+.props-btn.mine { border-color: transparent; background: none; display: inline-flex; align-items: center; }
+.how-points { font-size: 13px; color: var(--muted); }
+.how-points summary { cursor: pointer; font-weight: 700; color: var(--ivory); padding: 4px 0; }
+.how-points ul { margin: 6px 0; padding-left: 18px; line-height: 1.7; }
+.how-points b { color: var(--purple); }
+.see-leaders { align-self: flex-start; }
