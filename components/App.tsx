@@ -74,6 +74,8 @@ import { BLOCK_META, BlockColor, blockId, buildBlocks, greenShare } from "@/lib/
 import type { MapMode } from "./CityMap";
 
 import MapGuard from "./MapGuard";
+import Leaderboard from "./Leaderboard";
+import type { Leaderboard as LeaderData } from "@/lib/leaderboard";
 const CityMap = dynamic(() => import("./CityMap"), { ssr: false, loading: () => <div className="map" /> });
 const HAS_GOOGLE_3D = Boolean(process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY);
 /** Opening clip; empty string turns it off. */
@@ -83,7 +85,7 @@ const INTRO_VIDEO = "/art/intro.mp4";
 const CLIP_STOP = 4.9;
 
 type Draft = { lat: number; lng: number; street: string };
-type Tab = "map" | "missions" | "crews" | "impact" | "mine" | "near";
+type Tab = "map" | "missions" | "leaders" | "crews" | "impact" | "mine" | "near";
 type Spot = { label: string; lat: number; lng: number };
 type Payoff = {
   xp: number;
@@ -412,6 +414,7 @@ export default function App() {
         if (remote && typeof remote.xp === "number" && remote.xp >= player.xp) {
           savePlayer({ ...newPlayer(), ...remote });
           setPlayer(loadPlayer());
+          if (remote.linkKey) setTimeout(() => linkScore(remote.linkKey!), 2500);
           say("Your progress is back on this phone.");
         } else say("You're all set on this phone.");
       })
@@ -434,6 +437,30 @@ export default function App() {
     }, 3000);
     return () => clearTimeout(t);
   }, [player]);
+
+  /* One leaderboard score per player, even when their phone hands them a second device id. */
+  const linkScore = async (key: string) => {
+    try {
+      if (localStorage.getItem("nmp_linked") === key) return;
+      await api("/api/leaderboard/link", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key }) });
+      localStorage.setItem("nmp_linked", key);
+    } catch {} // Tried again next time the app opens.
+  };
+  useEffect(() => {
+    if (!loaded || !player.actions) return;
+    // Wait a moment so this device's cookie is set first.
+    const t = setTimeout(async () => {
+      if (player.linkKey) {
+        // The installed iPhone app has its own cookies: join it to the score earned in Safari.
+        if (isInstalled()) await linkScore(player.linkKey);
+        return;
+      }
+      const r = await api<{ key: string }>("/api/leaderboard/link", { method: "POST" }).catch(() => null);
+      if (r) updatePlayer((p) => ({ ...p, linkKey: r.key }));
+    }, 2500);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, player.actions > 0, player.linkKey]);
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -631,6 +658,20 @@ export default function App() {
     else say("Every pothole near you is up to date. Nice work!");
   };
 
+  /** Where this week's leaderboard puts the player right after a scoring action. */
+  const lastRank = useRef<number | null>(null);
+  const rankLine = async (): Promise<Payoff["lines"][number] | null> => {
+    const me = (await api<LeaderData>("/api/leaderboard").catch(() => null))?.me;
+    if (!me?.rank) return null;
+    const was = lastRank.current;
+    lastRank.current = me.rank;
+    const text =
+      me.rank === 1
+        ? "You're #1 on this week's leaderboard."
+        : `${was && me.rank < was ? `You climbed to #${me.rank} this week!` : `You're #${me.rank} this week.`}${me.next ? ` ${me.next.gap.toLocaleString()} points to pass ${me.next.name}.` : ""}`;
+    return { icon: "trophy", color: "#FFC940", text };
+  };
+
   /** Award XP, refresh, and show what the action moved: the block, the crew, the city. */
   const celebrate = async (action: XpAction | null, title: string, potholeId: number, starterKey?: StarterKey) => {
     const prevList = potholes;
@@ -650,11 +691,11 @@ export default function App() {
       title = after.badges.includes(FOUNDING_SCOUT) && !player.badges.includes(FOUNDING_SCOUT) ? "Founding Scout unlocked" : `Starter mission ${n} complete`;
       starter = { done: after.starter.length, next: nextStarter(after)?.key ?? null, badge: after.badges.includes(FOUNDING_SCOUT) && !player.badges.includes(FOUNDING_SCOUT) };
     }
-    const next = await refresh().catch(() => null);
+    const [next, standing] = await Promise.all([refresh().catch(() => null), action ? rankLine() : null]);
     const list = next?.list ?? prevList;
     const nextStats = next?.s ?? prevStats;
     const p = list.find((x) => x.id === potholeId) || prevList.find((x) => x.id === potholeId);
-    const lines: Payoff["lines"] = [];
+    const lines: Payoff["lines"] = standing ? [standing] : [];
     let blockChanged: string | null = null;
     if (p) {
       const id = blockId(p.lat, p.lng);
@@ -704,8 +745,8 @@ export default function App() {
     const big = Boolean(starter) || Boolean(blockChanged) || action === "repair";
     if (blockChanged) shockwave(blockChanged, origin);
     if (!big) {
-      const crew = lines.find((l) => l.icon === "flag");
-      say(`${title}. ${crew ? crew.text : p ? `${nickname(p)} has been warned.` : ""}`.trim());
+      const news = standing ?? lines.find((l) => l.icon === "flag");
+      say(`${title}. ${news ? news.text : p ? `${nickname(p)} has been warned.` : ""}`.trim());
       return;
     }
     if (starter?.badge || action === "repair") sfx("fanfare");
@@ -829,7 +870,7 @@ export default function App() {
   const showAlerts =
     loaded && !nextStarter(player) && !showInstall && pushSupported() && pushPermission() === "default" && !player.badges.includes("alerts") && !skipped("alerts");
   // iPhone apps on the home screen start with empty storage: put progress in the URL they'll save.
-  const carryKey = (showInstall || nextStarter(player)?.key === "install") && platform() === "ios" ? `${player.xp}|${player.badges.length}|${followKey}` : "";
+  const carryKey = (showInstall || nextStarter(player)?.key === "install") && platform() === "ios" ? `${player.xp}|${player.badges.length}|${followKey}|${player.linkKey ?? ""}` : "";
   useEffect(() => {
     if (!carryKey) return;
     try {
@@ -898,11 +939,15 @@ export default function App() {
             [
               ["map", "Map"],
               ["missions", "Missions"],
-              ["crews", "Crews"],
+              ["leaders", "Leaders"],
               ["impact", "Impact"],
             ] as [Tab, string][]
           ).map(([k, label]) => (
-            <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(tab === k && k !== "map" ? "map" : k)}>
+            <button
+              key={k}
+              className={tab === k || (k === "leaders" && tab === "crews") ? "on" : ""}
+              onClick={() => setTab((tab === k || (k === "leaders" && tab === "crews")) && k !== "map" ? "map" : k)}
+            >
               {label}
               {k === "missions" && checksLeft > 0 && <em>{checksLeft}</em>}
             </button>
@@ -1038,6 +1083,8 @@ export default function App() {
       {tab !== "map" && !selectedId && !reporting && (
         <Drawer
           tab={tab}
+          onTab={setTab}
+          say={say}
           onClose={() => setTab("map")}
           potholes={potholes}
           stats={stats}
@@ -1965,6 +2012,8 @@ function Legend() {
 
 function Drawer({
   tab,
+  onTab,
+  say,
   onClose,
   potholes,
   stats,
@@ -1995,6 +2044,8 @@ function Drawer({
   onReport: () => void;
   onFind: () => void;
   tab: Tab;
+  onTab: (t: Tab) => void;
+  say: (msg: string) => void;
   onClose: () => void;
   potholes: PotholeSummary[];
   stats: Stats | null;
@@ -2007,6 +2058,7 @@ function Drawer({
   const titles: Record<Tab, string> = {
     map: "",
     missions: "Missions",
+    leaders: "Leaderboard",
     crews: "Street Wars",
     impact: "Impact",
     mine: "My Corpus",
@@ -2021,6 +2073,17 @@ function Drawer({
         </button>
       </div>
       {tab === "missions" && <MissionsList potholes={potholes} hood={hood} onOpen={onOpen} />}
+      {(tab === "leaders" || tab === "crews") && (
+        <div className="seg-toggle board-switch">
+          <button className={tab === "leaders" ? "on" : ""} onClick={() => onTab("leaders")}>
+            🏆 Players
+          </button>
+          <button className={tab === "crews" ? "on" : ""} onClick={() => onTab("crews")}>
+            🚩 Crews
+          </button>
+        </div>
+      )}
+      {tab === "leaders" && <Leaderboard onPlay={onReport} say={say} />}
       {tab === "crews" && <CrewsBoard crews={crews} hood={hood} onJoin={onJoin} />}
       {tab === "impact" && stats && <Impact stats={stats} player={player} potholes={potholes} onOpen={onOpen} />}
       {tab === "near" && spot && (
@@ -2044,6 +2107,7 @@ function Drawer({
           onSeen={onSeen}
           onOpen={onOpen}
           onFind={onFind}
+          onLeaders={() => onTab("leaders")}
         />
       )}
     </aside>
@@ -2166,7 +2230,9 @@ function Mine({
   onSeen,
   onOpen,
   onFind,
+  onLeaders,
 }: {
+  onLeaders: () => void;
   player: Player;
   potholes: PotholeSummary[];
   updates: FollowUpdate[];
@@ -2190,6 +2256,9 @@ function Mine({
           </small>
         </span>
       </div>
+      <button className="chip-btn see-leaders" onClick={onLeaders}>
+        🏆 See where you rank
+      </button>
       {player.badges.includes(FOUNDING_SCOUT) && (
         <div className="scout-badge">
           <Icon name="shield" size={30} />

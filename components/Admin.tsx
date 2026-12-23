@@ -111,6 +111,7 @@ export default function Admin() {
       </div>
       <LaunchStats token={token} />
       <PrizeClaims token={token} />
+      <Players token={token} />
       <PhotoReview token={token} onChanged={refresh} />
       <div className="tabs">
         {TABS.map((t) => {
@@ -488,6 +489,69 @@ interface PrizeClaimRow {
 }
 
 /** Gift cards claimed by players who finished the starter missions. */
+interface AdminPlayer {
+  id: string;
+  rank: number | null;
+  name: string;
+  points: number;
+  reports: number;
+  checks: number;
+  photos: number;
+  fixes: number;
+  votes: number;
+  hidden: boolean;
+}
+
+/** Leaderboard players: take down a bad name, or take a cheater off the board. */
+function Players({ token }: { token: string }) {
+  const [list, setList] = useState<AdminPlayer[]>([]);
+  const auth = { authorization: `Bearer ${token}` };
+  const load = useCallback(async () => setList(await api<AdminPlayer[]>("/api/admin/players", { headers: auth }).catch(() => [])), [token]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    load();
+  }, [load]);
+  const act = async (id: string, action: "clear_name" | "hide" | "show") => {
+    await api("/api/admin/players", { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ id, action }) }).catch((e) => alert((e as Error).message));
+    load();
+  };
+  return (
+    <details className="launch-stats prize-claims">
+      <summary>
+        <b>Leaderboard players</b> ({list.length})
+      </summary>
+      <p className="muted small">All-time points. Remove name swaps in an automatic one. Hide takes the player off the public board.</p>
+      <table className="claims">
+        <tbody>
+          {list.map((p) => (
+            <tr key={p.id} className={p.hidden ? "sent" : ""}>
+              <td>{p.rank ? `#${p.rank}` : "Hidden"}</td>
+              <td>
+                <b>{p.name}</b>
+                {!p.hidden && (
+                  <>
+                    <br />
+                    <span className="muted small">
+                      {p.points.toLocaleString()} points · {p.reports} finds · {p.checks} checks · {p.photos} photos · {p.fixes} fixes · {p.votes} votes
+                    </span>
+                  </>
+                )}
+              </td>
+              <td>
+                <button className="ghost" onClick={() => act(p.id, "clear_name")}>
+                  Remove name
+                </button>{" "}
+                <button className="ghost" onClick={() => act(p.id, p.hidden ? "show" : "hide")}>
+                  {p.hidden ? "Show" : "Hide"}
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </details>
+  );
+}
+
 function PrizeClaims({ token }: { token: string }) {
   const [data, setData] = useState<{ name: string; limit: number; claims: PrizeClaimRow[] } | null>(null);
   const auth = { authorization: `Bearer ${token}` };

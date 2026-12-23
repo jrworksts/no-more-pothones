@@ -21,6 +21,7 @@ export const GLYPH: Record<string, string> = {
   car: '<path d="M4 16.5V13l2-5h12l2 5v3.5"/><path d="M3 16.5h18v2H3z"/><circle cx="7.5" cy="13.5" r=".6"/><circle cx="16.5" cy="13.5" r=".6"/>',
   shield: '<path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.2 7.5 9.5 4.3-1.3 7.5-4.9 7.5-9.5V6L12 3Z"/><path d="m8.8 12 2.2 2.2 4.2-4.4"/>',
   map: '<path d="m3 6.5 6-2.5 6 2.5 6-2.5v13.5l-6 2.5-6-2.5-6 2.5V6.5Z"/><path d="M9 4v13.5M15 6.5V20"/>',
+  trophy: '<path d="M7 4h10v5a5 5 0 0 1-10 0V4Z"/><path d="M7 5.5H4c0 3 1.2 4.5 3.3 5M17 5.5h3c0 3-1.2 4.5-3.3 5"/><path d="M12 14v3.5M8.5 20h7M10 17.5h4"/>',
   flag: '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',
   users: '<circle cx="9" cy="8.5" r="3.2"/><path d="M3 19.5c.6-3.3 3-5.2 6-5.2s5.4 1.9 6 5.2"/><path d="M15.5 5.6a3.2 3.2 0 0 1 0 6M18 14.6c1.6.8 2.7 2.5 3 4.9"/>',
   chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
