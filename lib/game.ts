@@ -1,14 +1,15 @@
 "use client";
 
 import { NEIGHBORHOODS, PotholeSummary, STALE_DAYS, distanceMeters, needsVerification } from "./types";
+import { XP } from "./xp";
 
 /* ------------------------------------------------------------------
- * Player progress. Kept on this device for now (no sign-in); the server
- * already enforces one confirmation per device per pothole, which is what
- * keeps the XP honest until accounts arrive.
+ * Player progress. Kept on this device (no sign-in) for levels, streaks
+ * and badges. The leaderboard doesn't trust it: the server scores players
+ * from what their devices really did (lib/leaderboard.ts).
  * ------------------------------------------------------------------ */
 
-export const XP = { verify: 50, report: 100, quick: 50, photo: 75, repair: 150, fixPhoto: 150, fixQuick: 15, vote: 10, install: 100, alerts: 25 } as const;
+export { XP };
 export type XpAction = keyof typeof XP;
 
 export const RANKS = [
@@ -35,6 +36,8 @@ export interface Player {
   /** Starter missions the player chose to skip (no XP, can still do them later). */
   skipped?: StarterKey[];
   badges: string[];
+  /** Private key that joins this player's other devices to the same leaderboard score. */
+  linkKey?: string;
 }
 
 /* Starter missions: the first things a new player does, in order. */
@@ -102,6 +105,7 @@ export function loadPlayer(): Player {
         starter: Array.isArray(p.starter) ? p.starter : [],
         skipped: Array.isArray(p.skipped) ? p.skipped : [],
         badges: Array.isArray(p.badges) ? p.badges : [],
+        linkKey: typeof p.linkKey === "string" ? p.linkKey : undefined,
       };
   } catch {}
   return newPlayer();

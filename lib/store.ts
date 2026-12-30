@@ -1,5 +1,6 @@
 import { byPriority, inLine } from "./priority";
 import "server-only";
+import type { Activity } from "./leaderboard";
 import { promises as fs } from "fs";
 import path from "path";
 import { Pool } from "pg";
@@ -63,6 +64,8 @@ export interface Store {
   hasRecentPhoto(potholeId: number, device: string, kind: PhotoKind, hours: number, approvedOnly?: boolean): Promise<boolean>;
   adminUpdate(potholeId: number, u: AdminUpdate): Promise<void>;
   stats(): Promise<Stats>;
+  /** Everything players did, for the leaderboard. City work orders and rejected photos are left out. */
+  activity(): Promise<Activity[]>;
   /** Potholes whose road owner hasn't been looked up yet. */
   untagged(limit: number): Promise<{ id: number; lat: number; lng: number; street: string; source: PotholeSource }[]>;
   setRoadOwner(id: number, owner: RoadOwner, name: string): Promise<void>;
@@ -163,7 +166,7 @@ interface JsonDb {
   seq: { pothole: number; photo: number };
   potholes: JsonPothole[];
   photos: { id: number; potholeId: number; mime: string; kind: PhotoKind; createdAt: string; device: string; review?: PhotoReview; aiNote?: string }[];
-  votes: { potholeId: number; device: string }[];
+  votes: { potholeId: number; device: string; createdAt?: string }[];
   reports: { potholeId: number; kind: ReportKind; device: string; createdAt: string }[];
 }
 
@@ -440,7 +443,7 @@ class JsonStore implements Store {
         db.votes.splice(i, 1);
         return false;
       }
-      db.votes.push({ potholeId, device });
+      db.votes.push({ potholeId, device, createdAt: new Date().toISOString() });
       return true;
     });
   }
@@ -489,6 +492,25 @@ class JsonStore implements Store {
         }
       }
     });
+  }
+
+  async activity() {
+    const db = await this.load();
+    const by = new Map(db.potholes.map((p) => [p.id, p.device]));
+    const row = (kind: Activity["kind"], x: { potholeId: number; device: string }, at: string): Activity => ({
+      kind,
+      device: x.device,
+      potholeId: x.potholeId,
+      addedBy: by.get(x.potholeId) ?? "",
+      at,
+    });
+    return [
+      ...db.potholes.filter((p) => p.source !== "city").map((p) => row("report", { potholeId: p.id, device: p.device }, p.createdAt)),
+      ...db.reports.filter((r) => r.kind !== "damage").map((r) => row(r.kind === "fixed" ? "fixed" : "check", r, r.createdAt)),
+      ...db.photos.filter((f) => f.review !== "rejected").map((f) => ({ ...row("photo", f, f.createdAt), after: f.kind === "after" })),
+      // Votes made before this file kept dates count as old ones.
+      ...db.votes.map((v) => row("vote", v, v.createdAt ?? new Date(0).toISOString())),
+    ];
   }
 
   async stats() {
@@ -856,6 +878,24 @@ class PgStore implements Store {
         [potholeId, u.ticketStatus],
       );
     }
+  }
+
+  async activity() {
+    const rows = await this.q(`
+      select 'report' as kind, p.device, p.id as pothole_id, p.device as added_by, false as after, p.created_at as at
+        from potholes p where p.source <> 'city'
+      union all
+      select case r.kind when 'fixed' then 'fixed' else 'check' end, r.device, r.pothole_id, p.device, false, r.created_at
+        from reports r join potholes p on p.id = r.pothole_id where r.kind in ('still_there', 'fixed')
+      union all
+      select 'photo', f.device, f.pothole_id, p.device, f.kind = 'after', f.created_at
+        from photos f join potholes p on p.id = f.pothole_id where f.review <> 'rejected'
+      union all
+      select 'vote', v.device, v.pothole_id, p.device, false, v.created_at
+        from votes v join potholes p on p.id = v.pothole_id`);
+    return rows.map(
+      (r): Activity => ({ kind: r.kind, device: r.device, potholeId: r.pothole_id, addedBy: r.added_by, after: r.after, at: iso(r.at)! }),
+    );
   }
 
   async stats() {
