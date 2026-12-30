@@ -3,7 +3,7 @@ import { promises as fs } from "fs";
 import path from "path";
 import { Pool } from "pg";
 import webpush from "web-push";
-import { changeLine } from "./alerts";
+import { changeLine, onlyOffList } from "./alerts";
 import { getStore } from "./store";
 
 /**
@@ -177,6 +177,13 @@ export async function runPush() {
     for (const s of subs) {
       const seen = { ...s.seen };
       let changed = false;
+      // Potholes leave the city's list in batches: one note for all of them.
+      const off = Object.entries(s.seen).flatMap(([id, last]) => {
+        const p = byId.get(Number(id));
+        return p && onlyOffList(p, last.s, last.t) ? [p] : [];
+      });
+      const batch = off.length > 1;
+      if (batch && (await sendPush(s.sub, { title: `🔎 Are they fixed?`, body: `${off.length} potholes you follow came off the city's work list. Go see if they're really gone.`, url: `/?p=${off[0].id}`, tag: "off-list" }))) sent++;
       for (const [id, last] of Object.entries(s.seen)) {
         const p = byId.get(Number(id));
         if (!p) continue;
@@ -184,7 +191,7 @@ export async function runPush() {
         const line = changeLine(p, last.s, last.t);
         seen[id] = { s: p.status, t: p.ticketStatus };
         changed = true;
-        if (!line) continue;
+        if (!line || (batch && onlyOffList(p, last.s, last.t))) continue;
         const name = p.nickname || p.street || `Pothole #${p.id}`;
         const fixed = p.status === "repaired";
         if (await sendPush(s.sub, { title: fixed ? `✅ Fixed: ${name}` : `🚧 Update: ${name}`, body: line, url: `/?p=${p.id}`, tag: `p${p.id}` })) sent++;

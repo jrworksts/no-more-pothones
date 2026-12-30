@@ -13,6 +13,7 @@ import {
   Stats,
   TICKET_LABEL,
   VERIFY_THRESHOLD,
+  isFixCheck,
   needsVerification,
   distanceMeters,
 } from "@/lib/types";
@@ -32,10 +33,12 @@ import {
   crews,
   loadPlayer,
   markChecked,
+  markFixed,
   markSeen,
   nearby,
   newPlayer,
   nextCheck,
+  nextFix,
   follow,
   followUpdates,
   recentlyChecked,
@@ -93,6 +96,8 @@ type Payoff = {
   lines: { icon: string; text: string; color?: string }[];
   share?: { id: number; street: string };
   near?: { lat: number; lng: number };
+  /** It was an "Is it fixed?" mission, so the next one is too. */
+  fix?: boolean;
   /** Set when this action finished a starter mission. */
   starter?: { done: number; next: StarterKey | null; badge: boolean };
 };
@@ -631,8 +636,8 @@ export default function App() {
       if (canPromptInstall() && (await promptInstall())) grantInstall();
       return;
     }
-    const open_ = potholes.filter((x) => x.status !== "repaired");
-    const pool = key === "check" ? open_.filter((x) => needsVerification(x) && !player.checked.includes(x.id)) : open_;
+    const open_ = potholes.filter((x) => x.status !== "repaired" && !isFixCheck(x));
+    const pool = key === "check" ? open_.filter((x) => needsVerification(x) && !isFixCheck(x) && !player.checked.includes(x.id)) : open_;
     const from = spot;
     const target = from
       ? [...pool].sort((a, b) => distanceMeters(from.lat, from.lng, a.lat, a.lng) - distanceMeters(from.lat, from.lng, b.lat, b.lng))[0]
@@ -651,11 +656,27 @@ export default function App() {
     );
   };
 
-  const goNextCheck = (near?: { lat: number; lng: number }) => {
-    const skip = selectedId ? [...player.checked, selectedId] : player.checked;
-    const p = nextCheck(potholes, player.neighborhood, near, skip);
+  const goNextCheck = (near?: { lat: number; lng: number }, fixFirst = false) => {
+    const here = selectedId ? [selectedId] : [];
+    const check = () => nextCheck(potholes, player.neighborhood, near, [...player.checked, ...here]);
+    const fix = () => nextFix(potholes, player.neighborhood, near, [...(player.fixMarked || []), ...here]);
+    const p = fixFirst ? fix() ?? check() : check() ?? fix();
     if (p) open(p);
     else say("Every pothole near you is up to date. Nice work!");
+  };
+
+  /** "Is it fixed?" mission: take them to the closest pothole that came off the city's list. */
+  const startFixMission = () => {
+    track("fix_mission");
+    sfx("coin");
+    buzz(25);
+    const go = (from: Spot | null) => {
+      const p = nextFix(potholes, player.neighborhood, from ?? undefined, player.fixMarked);
+      if (p) open(p);
+      else say("Every one of these has been checked. Nice work!");
+    };
+    if (spot) go(spot);
+    else locateMe(go);
   };
 
   /** Where this week's leaderboard puts the player right after a scoring action. */
@@ -684,7 +705,7 @@ export default function App() {
   };
 
   /** Award XP, refresh, and show what the action moved: the block, the crew, the city. */
-  const celebrate = async (action: XpAction | null, title: string, potholeId: number, starterKey?: StarterKey) => {
+  const celebrate = async (action: XpAction | null, title: string, potholeId: number, starterKey?: StarterKey, fix = false) => {
     const prevList = potholes;
     const prevStats = stats;
     if (action) updatePlayer((p) => award(p, action));
@@ -768,6 +789,7 @@ export default function App() {
       lines,
       share: p ? { id: p.id, street: p.street } : undefined,
       near: p ? { lat: p.lat, lng: p.lng } : undefined,
+      fix,
       starter,
     });
   };
@@ -880,6 +902,12 @@ export default function App() {
     loaded && !nextStarter(player) && isPhone() && !isInstalled() && !player.badges.includes("installed") && !skipped("install");
   const showAlerts =
     loaded && !nextStarter(player) && !showInstall && pushSupported() && pushPermission() === "default" && !player.badges.includes("alerts") && !skipped("alerts");
+  // "Is it fixed?" missions: potholes that came off the city's list.
+  const offList = potholes.filter((p) => p.ticketStatus === "closed");
+  const fixTotal = offList.length;
+  // Ones this player already marked fixed count as done on their own card, while neighbors confirm.
+  const fixLeft = offList.filter((p) => isFixCheck(p) && !player.fixMarked?.includes(p.id));
+  const showFix = loaded && fixLeft.length > 0 && !skipped("fix");
   // iPhone apps on the home screen start with empty storage: put progress in the URL they'll save.
   const carryKey = (showInstall || nextStarter(player)?.key === "install") && platform() === "ios" ? `${player.xp}|${player.badges.length}|${followKey}|${player.linkKey ?? ""}` : "";
   useEffect(() => {
@@ -1066,7 +1094,11 @@ export default function App() {
 
       {streakWin && <StreakWin win={streakWin} onClose={() => setStreakWin(null)} />}
 
-      {!reporting && !selectedId && tab === "map" && !nextStarter(player) && !showInstall && !showAlerts && (
+      {!reporting && !selectedId && tab === "map" && !nextStarter(player) && !showInstall && !showAlerts && showFix && (
+        <FixMissionCard left={fixLeft.length} total={fixTotal} onGo={startFixMission} onSkip={() => skip("fix")} />
+      )}
+
+      {!reporting && !selectedId && tab === "map" && !nextStarter(player) && !showInstall && !showAlerts && !showFix && (
         <MissionCard
           crew={myCrew}
           hood={hood}
@@ -1195,21 +1227,24 @@ export default function App() {
               : null
           }
           onClose={() => setSelectedId(null)}
-          onNext={() => (detail ? goNextCheck({ lat: detail.lat, lng: detail.lng }) : goNextCheck())}
+          onNext={() => (detail ? goNextCheck({ lat: detail.lat, lng: detail.lng }, isFixCheck(detail)) : goNextCheck())}
           onChanged={async (d, action) => {
+            // What it was before this answer: "still there" ends the mission.
+            const fix = !!detail && isFixCheck(detail);
             setDetail(d);
             if (action === "verify" || action === "fixed" || action === "repaired") track("check");
             if (action === "photo" || action === "vote") track(action);
             if (action === "verify" || action === "fixed")
               updatePlayer((p) => follow(markChecked(p, d.id), d));
-            if (action === "verify") return celebrate("verify", "Mission complete", d.id, "check");
-            if (action === "fixed") return celebrate("fixPhoto", "Fix proof sent. It turns green as soon as the photo check passes", d.id, "check");
+            if (action === "fixed" || action === "fixed_nophoto" || action === "repaired") updatePlayer((p) => markFixed(p, d.id));
+            if (action === "verify") return celebrate("verify", fix ? "Not fixed. Back on the hit list" : "Mission complete", d.id, "check", fix);
+            if (action === "fixed") return celebrate("fixPhoto", "Fix proof sent. It turns green as soon as the photo check passes", d.id, "check", fix);
             if (action === "fixed_nophoto") {
               updatePlayer((p) => follow(markChecked(p, d.id), d));
-              return celebrate("fixQuick", `Marked fixed. ${REPAIR_THRESHOLD} neighbors turn it green, or snap a photo next time for +${XP.fixPhoto} XP`, d.id, "check");
+              return celebrate("fixQuick", `Marked fixed. ${REPAIR_THRESHOLD} neighbors turn it green, or snap a photo next time for +${XP.fixPhoto} XP`, d.id, "check", fix);
             }
             if (action === "photo") return celebrate("photo", "Evidence added", d.id, "report");
-            if (action === "repaired") return celebrate("repair", "One down, Corpus", d.id);
+            if (action === "repaired") return celebrate("repair", "One down, Corpus", d.id, undefined, fix);
             if (action === "vote") voteFx();
             if (action === "vote" && !player.starter.includes("vote")) return celebrate("vote", "Vote counted", d.id, "vote");
             if (action === "vote") {
@@ -1315,7 +1350,7 @@ export default function App() {
                   if (nextKey) {
                     setSelectedId(null);
                     setTab("map");
-                  } else goNextCheck(near);
+                  } else goNextCheck(near, payoff.fix);
                 }}
               >
                 {payoff.starter?.next ? `Start mission ${STARTER.findIndex((m) => m.key === payoff.starter!.next) + 1}` : "Next mission"}{" "}
@@ -1932,6 +1967,40 @@ function StarterCard({
   );
 }
 
+/** Potholes the city took off its list. Only a neighbor can say if they're really fixed. */
+function FixMissionCard({ left, total, onGo, onSkip }: { left: number; total: number; onGo: () => void; onSkip: () => void }) {
+  const done = total - left;
+  return (
+    <div className="mission-card quest fix-quest glass clip">
+      <div className="quest-top">
+        <span className="kicker">New mission</span>
+        <span className="quest-xp">+{XP.fixPhoto} XP</span>
+      </div>
+      <h3 className="quest-title display">Is it fixed?</h3>
+      <p className="quest-note">
+        {total === 1 ? "1 pothole" : `${total} potholes`} came off the city&apos;s work list. Filled, or still out there?
+      </p>
+      <Steps steps={["Go to the pothole and park somewhere safe", "Look for the hole", "Snap the fixed spot, or tell us it's still there"]} />
+      <div className="segs fix-segs" aria-label={`${done} of ${total} checked`}>
+        {Array.from({ length: 10 }, (_, i) => (
+          <i key={i} className={i < Math.ceil((done / total) * 10) ? "on" : ""} />
+        ))}
+        <b>
+          {done} of {total} checked
+        </b>
+      </div>
+      <div className="row quest-row">
+        <button className="cta small quest-go" onClick={onGo}>
+          Find the closest <Icon name="arrow" />
+        </button>
+        <button className="text-btn skip-mission" onClick={onSkip}>
+          Skip mission
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function MissionCard({
   crew,
   hood,
@@ -2083,7 +2152,7 @@ function Drawer({
           <Icon name="close" />
         </button>
       </div>
-      {tab === "missions" && <MissionsList potholes={potholes} hood={hood} onOpen={onOpen} />}
+      {tab === "missions" && <MissionsList potholes={potholes} hood={hood} spot={spot} onOpen={onOpen} />}
       {(tab === "leaders" || tab === "crews") && (
         <div className="seg-toggle board-switch">
           <button className={tab === "leaders" ? "on" : ""} onClick={() => onTab("leaders")}>
@@ -2211,6 +2280,10 @@ function Near({
               {p.status === "repaired" ? (
                 <button className={`follow-btn ${isFollowing(p.id) ? "on" : ""}`} onClick={() => onFollow(p)}>
                   {isFollowing(p.id) ? "Following" : "Follow"}
+                </button>
+              ) : isFixCheck(p) ? (
+                <button className="follow-btn fix-btn" onClick={() => onOpen(p)}>
+                  Fixed?
                 </button>
               ) : (
                 <button
@@ -2344,22 +2417,47 @@ function Mine({
 function MissionsList({
   potholes,
   hood,
+  spot,
   onOpen,
 }: {
   potholes: PotholeSummary[];
   hood: string | null;
+  spot: Spot | null;
   onOpen: (p: PotholeSummary) => void;
 }) {
   const [all, setAll] = useState(!hood);
-  const list = potholes
-    .filter((p) => needsVerification(p) && (all || !hood || p.neighborhood === hood));
-  const sorted = byPriority(list);
+  const fixes = potholes.filter(isFixCheck);
+  const checks = potholes.filter((p) => needsVerification(p) && !isFixCheck(p));
+  const [kind, setKind] = useState<"fix" | "check" | null>(null);
+  const fix = kind ? kind === "fix" : fixes.length > 0;
+  const list = (fix ? fixes : checks).filter((p) => all || !hood || p.neighborhood === hood);
+  const away = (p: PotholeSummary) => (spot ? distanceMeters(spot.lat, spot.lng, p.lat, p.lng) : 0);
+  const sorted = fix && spot ? [...list].sort((a, b) => away(a) - away(b)) : byPriority(list);
+  const look = BEACON[fix ? "fixcheck" : "check"];
   return (
     <>
-      <p className="muted small">
-        Each one is a city work order or neighbor report nobody has confirmed lately. Pass by safely, then answer one
-        question: is it still there? <b className="purple">+{XP.verify} XP</b> each.
-      </p>
+      {(fixes.length > 0 || fix) && (
+        <div className="seg-toggle mission-kinds">
+          <button className={fix ? "on fix" : ""} onClick={() => setKind("fix")}>
+            Is it fixed? ({fixes.length})
+          </button>
+          <button className={!fix ? "on" : ""} onClick={() => setKind("check")}>
+            Still there? ({checks.length})
+          </button>
+        </div>
+      )}
+      {fix ? (
+        <p className="muted small">
+          These came off the city&apos;s work list. That can mean a crew filled them, but the city doesn&apos;t say. Go
+          look and tell everyone. Snap the fixed spot for <b className="gold">+{XP.fixPhoto} XP</b>, or tell us it&apos;s
+          still there for <b className="gold">+{XP.verify} XP</b>.
+        </p>
+      ) : (
+        <p className="muted small">
+          Each one is a city work order or neighbor report nobody has confirmed lately. Pass by safely, then answer one
+          question: is it still there? <b className="purple">+{XP.verify} XP</b> each.
+        </p>
+      )}
       {hood && (
         <div className="seg-toggle">
           <button className={!all ? "on" : ""} onClick={() => setAll(false)}>
@@ -2374,16 +2472,16 @@ function MissionsList({
         {sorted.slice(0, 80).map((p) => (
           <li key={p.id}>
             <button onClick={() => onOpen(p)}>
-              <span className="beacon-dot" style={{ color: BEACON.check.hex }}>
-                <Icon name="eye" size={15} />
+              <span className="beacon-dot" style={{ color: look.hex }}>
+                <Icon name={BEACON_GLYPH[fix ? "fixcheck" : "check"]} size={15} />
               </span>
               <span className="grow">
                 <strong>{p.street || potholeName(p)}</strong>
                 <small>
-                  {p.neighborhood} · {p.source === "city" ? "City work order" : `Reported ${daysSince(p.createdAt)}d ago`}
+                  {p.neighborhood} · {fix ? (spot ? awayFrom(spot, p, away(p)) : "Off the city's list") : p.source === "city" ? "City work order" : `Reported ${daysSince(p.createdAt)}d ago`}
                 </small>
               </span>
-              <span className="xp">+{XP.verify}</span>
+              <span className="xp" style={fix ? { color: look.hex } : undefined}>+{fix ? XP.fixPhoto : XP.verify}</span>
             </button>
           </li>
         ))}
@@ -2484,8 +2582,8 @@ function Impact({
         </div>
       )}
       <p className="muted small">
-        Potholes from the City of Corpus Christi&apos;s public work orders sync automatically. A closed work order
-        isn&apos;t counted as fixed until {REPAIR_THRESHOLD} neighbors confirm it.
+        Potholes from the City of Corpus Christi&apos;s public work orders sync automatically. One that leaves the city&apos;s list
+        isn&apos;t counted as fixed until a photo proves it or {REPAIR_THRESHOLD} neighbors confirm it.
       </p>
     </>
   );
@@ -2900,22 +2998,49 @@ function MissionSheet({
   const kind = beaconOf(d);
   const repaired = d.status === "repaired";
   const stale = needsVerification(d);
+  const fix = isFixCheck(d);
   const city = d.source === "city";
   const before = d.photos.filter((p) => p.kind === "before");
   const after = d.photos.filter((p) => p.kind === "after");
-  const answered = d.mine.stillThere && !stale;
+  const answered = d.mine.stillThere && !fix && (!stale || recentlyChecked(d));
   const neverChecked = d.stillThereCount === 0;
   const unrated = city && d.proSeverity === null;
-  const kicker = repaired ? "Fixed" : stale ? "Field check" : BEACON[kind].label;
+  const kicker = repaired ? "Fixed" : fix ? BEACON.fixcheck.label : stale ? "Field check" : BEACON[kind].label;
+
+  const priorityBar = !repaired && (
+    <div className="priority-bar">
+      <div className="priority-rank">
+        <span className="kicker">Fix-first list</span>
+        <b className="display">{rank ? `#${rank}` : d.status === "scheduled" ? "Scheduled" : "Unranked"}</b>
+        {rank ? (
+          <span className="muted small">of {inLineCount} with votes</span>
+        ) : d.status !== "scheduled" ? (
+          <span className="muted small">needs a first vote</span>
+        ) : null}
+      </div>
+      <div className="priority-votes">
+        {d.votes ? (
+          <span>
+            <b>{d.votes}</b> neighbor{d.votes === 1 ? "" : "s"} want{d.votes === 1 ? "s" : ""} it fixed
+          </span>
+        ) : (
+          <span>No votes yet. Be the first; it puts this pothole on the list.</span>
+        )}
+        <button className={`vote-btn ${d.mine.voted ? "on" : ""}`} disabled={busy} onClick={vote}>
+          <Icon name="thumb" size={16} /> {d.mine.voted ? "You voted" : "Vote to fix first"}
+        </button>
+      </div>
+    </div>
+  );
 
   return (
     <aside className="sheet mission-sheet glass clip">
       <div className="sheet-head">
-        <span className="kicker purple">
+        <span className={`kicker ${fix ? "gold" : "purple"}`}>
           {d.neighborhood} / {kicker}
         </span>
         <span className="row tight">
-          {!repaired && stale && <span className="xp-badge">+{XP.verify} XP</span>}
+          {!repaired && stale && <span className={`xp-badge ${fix ? "gold" : ""}`}>+{fix ? XP.fixPhoto : XP.verify} XP</span>}
           <button className="icon-btn plain" onClick={onClose} aria-label="Close">
             <Icon name="close" />
           </button>
@@ -2937,40 +3062,18 @@ function MissionSheet({
       </div>
       {mail && !repaired && following && <EmailMe key={d.id} mail={mail} />}
       <p className="sub">
-        {city
+        {fix
+          ? `Off the city's work list since ${new Date(d.ticketClosedAt!).toLocaleDateString("en-US", { month: "short", day: "numeric" })}${d.ticketNumber ? ` · Work order ${d.ticketNumber}` : ""}`
+          : city
           ? `City work order${d.ticketNumber ? ` ${d.ticketNumber}` : ""} · ${neverChecked ? "awaiting first verification" : `${d.stillThereCount} neighbor check${d.stillThereCount === 1 ? "" : "s"}`}`
           : `Reported ${daysSince(d.createdAt) === 0 ? "today" : `${daysSince(d.createdAt)} days ago`} · ${TICKET_LABEL[d.ticketStatus]}`}
       </p>
 
-      {!repaired && (
-        <div className="priority-bar">
-          <div className="priority-rank">
-            <span className="kicker">Fix-first list</span>
-            <b className="display">{rank ? `#${rank}` : d.status === "scheduled" ? "Scheduled" : "Unranked"}</b>
-            {rank ? (
-              <span className="muted small">of {inLineCount} with votes</span>
-            ) : d.status !== "scheduled" ? (
-              <span className="muted small">needs a first vote</span>
-            ) : null}
-          </div>
-          <div className="priority-votes">
-            {d.votes ? (
-              <span>
-                <b>{d.votes}</b> neighbor{d.votes === 1 ? "" : "s"} want{d.votes === 1 ? "s" : ""} it fixed
-              </span>
-            ) : (
-              <span>No votes yet. Be the first; it puts this pothole on the list.</span>
-            )}
-            <button className={`vote-btn ${d.mine.voted ? "on" : ""}`} disabled={busy} onClick={vote}>
-              <Icon name="thumb" size={16} /> {d.mine.voted ? "You voted" : "Vote to fix first"}
-            </button>
-          </div>
-        </div>
-      )}
+      {!fix && priorityBar}
 
       {before.length > 0 ? (
         <PhotoStrip title={after.length ? "Before" : undefined} photos={before} onOpen={setLightbox} label="Original report" />
-      ) : (
+      ) : fix ? null : (
         <button className="photo-empty" onClick={() => pickPhoto("before")} disabled={busy}>
           <Icon name="camera" size={28} />
           <span>{city ? "The city's record has no photo." : "No photo yet."} Be the first to add one.</span>
@@ -2985,13 +3088,16 @@ function MissionSheet({
         </div>
       ) : (
         <>
-          <h3 className="question">{answered ? "Thanks for checking" : "Is it still there?"}</h3>
-          <div className="answer-row">
+          <h3 className="question">{answered || (fix && d.mine.fixed) ? "Thanks for checking" : fix ? "Is it fixed?" : "Is it still there?"}</h3>
+          {fix && !d.mine.fixed && (
+            <p className="fix-why">The city took this one off its list but doesn&apos;t say why. You&apos;re the proof.</p>
+          )}
+          <div className={`answer-row ${fix ? "fix-first" : ""}`}>
             <button className="answer still" disabled={busy || answered} onClick={() => report("still_there")}>
               <Icon name="alert" size={22} /> {answered ? "Confirmed" : "Still there"}
             </button>
             <button className="answer fixed" disabled={busy || d.mine.fixed} onClick={() => setFixAsk(!fixAsk)}>
-              <Icon name="check" size={22} /> {d.mine.fixed ? `Fixed ${d.fixedCount}/${REPAIR_THRESHOLD}` : "Looks fixed"}
+              <Icon name="check" size={22} /> {d.mine.fixed ? `Fixed ${d.fixedCount}/${REPAIR_THRESHOLD}` : fix ? "It's fixed" : "Looks fixed"}
             </button>
           </div>
           {fixAsk && !d.mine.fixed && (
@@ -3004,18 +3110,25 @@ function MissionSheet({
               </button>
             </div>
           )}
-          <div className="row center small-links">
-            <button className="text-btn" onClick={onNext}>
-              Can&apos;t tell
+          {answered || (fix && d.mine.fixed) ? (
+            <button className="cta wide" onClick={onNext}>
+              Next mission <Icon name="arrow" />
             </button>
-            <span>·</span>
-            <button className="text-btn" onClick={onNext}>
-              Skip to next
-            </button>
-          </div>
+          ) : (
+            <div className="row center small-links">
+              <button className="text-btn" onClick={onNext}>
+                Can&apos;t tell
+              </button>
+              <span>·</span>
+              <button className="text-btn" onClick={onNext}>
+                Skip to next
+              </button>
+            </div>
+          )}
           <p className="safety">
             <Icon name="shield" size={15} /> Check from a safe spot, away from traffic.
           </p>
+          {fix && priorityBar}
         </>
       )}
 

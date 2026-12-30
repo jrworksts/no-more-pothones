@@ -6,6 +6,7 @@ import path from "path";
 import { Pool } from "pg";
 import {
   AdminUpdate,
+  CityFeed,
   NEIGHBORHOODS,
   NewPothole,
   PhotoKind,
@@ -44,7 +45,7 @@ export interface Store {
   get(id: number, device: string): Promise<PotholeDetail | null>;
   create(p: NewPothole, device: string): Promise<number>;
   addPhoto(potholeId: number, data: Buffer, mime: string, kind: PhotoKind, device: string): Promise<number>;
-  getPhoto(photoId: number, includeRejected?: boolean): Promise<{ data: Buffer; mime: string } | null>;
+  getPhoto(photoId: number, includeRejected?: boolean): Promise<{ data: Buffer; mime: string; kind: PhotoKind } | null>;
   /** Moderation: photos waiting for review (or with another review state), newest first. */
   photoQueue(review: PhotoReview, limit: number): Promise<QueuedPhoto[]>;
   reviewPhoto(photoId: number, review: PhotoReview): Promise<void>;
@@ -69,6 +70,8 @@ export interface Store {
   /** Potholes whose road owner hasn't been looked up yet. */
   untagged(limit: number): Promise<{ id: number; lat: number; lng: number; street: string; source: PotholeSource }[]>;
   setRoadOwner(id: number, owner: RoadOwner, name: string): Promise<void>;
+  /** Unrepaired potholes the city's feed has listed at some point, by work order number. */
+  cityOrders(): Promise<{ id: number; ticketNumber: string; feed: CityFeed }[]>;
 }
 
 /* ------------------------------------------------------------------ */
@@ -112,7 +115,7 @@ function computeStats(
     votes: extra.votes,
     photos: extra.photos,
     contributors: extra.contributors,
-    filed: list.filter((p) => p.ticketStatus !== "not_filed").length,
+    filed: list.filter((p) => p.ticketStatus === "filed").length,
     needsVerification: list.filter((p) => needsVerification(p, now)).length,
     medianDaysToRepair: med === null ? null : Math.round(med * 10) / 10,
     byStatus,
@@ -161,6 +164,7 @@ interface JsonPothole extends NewPothole {
   device: string;
   roadOwner?: RoadOwner;
   roadName?: string;
+  cityFeed?: CityFeed;
 }
 interface JsonDb {
   seq: { pothole: number; photo: number };
@@ -236,6 +240,7 @@ class JsonStore implements Store {
       funded: p.funded,
       ticketStatus: p.ticketStatus,
       ticketNumber: p.ticketNumber,
+      ticketClosedAt: p.ticketClosedAt,
       source: p.source,
       votes: db.votes.filter((v) => v.potholeId === p.id).length,
       photoCount: db.photos.filter((f) => f.potholeId === p.id && f.review !== "rejected").length,
@@ -267,6 +272,13 @@ class JsonStore implements Store {
     });
   }
 
+  async cityOrders() {
+    const db = await this.load();
+    return db.potholes
+      .filter((p) => p.status !== "repaired" && p.ticketNumber)
+      .map((p) => ({ id: p.id, ticketNumber: p.ticketNumber, feed: p.cityFeed || (p.source === "city" ? ("listed" as const) : ("" as const)) }));
+  }
+
   async get(id: number, device: string): Promise<PotholeDetail | null> {
     const db = await this.load();
     const p = db.potholes.find((x) => x.id === id);
@@ -281,7 +293,6 @@ class JsonStore implements Store {
       fixedCount: count("fixed"),
       damageReports: count("damage"),
       ticketFiledAt: p.ticketFiledAt,
-      ticketClosedAt: p.ticketClosedAt,
       photos: db.photos
         .filter((f) => f.potholeId === id && f.review !== "rejected")
         .map((f) => ({ id: f.id, kind: f.kind, createdAt: f.createdAt })),
@@ -430,7 +441,7 @@ class JsonStore implements Store {
     const f = db.photos.find((x) => x.id === photoId);
     if (!f || (f.review === "rejected" && !includeRejected)) return null;
     try {
-      return { data: await fs.readFile(path.join(this.dir, "uploads", String(photoId))), mime: f.mime };
+      return { data: await fs.readFile(path.join(this.dir, "uploads", String(photoId))), mime: f.mime, kind: f.kind };
     } catch {
       return null;
     }
@@ -478,6 +489,7 @@ class JsonStore implements Store {
         p.status = u.status;
         p.repairedAt = u.status === "repaired" ? now : null;
       }
+      if (u.cityFeed !== undefined) p.cityFeed = u.cityFeed;
       if (u.funded !== undefined) p.funded = u.funded;
       if (u.proSeverity !== undefined) p.proSeverity = u.proSeverity;
       if (u.ticketNumber !== undefined) p.ticketNumber = cleanTicket(u.ticketNumber);
@@ -566,6 +578,7 @@ alter table potholes add column if not exists ticket_closed_at timestamptz;
 alter table potholes add column if not exists source text not null default 'community';
 alter table potholes add column if not exists road_owner text not null default '';
 alter table potholes add column if not exists road_name text not null default '';
+alter table potholes add column if not exists city_feed text not null default '';
 create index if not exists potholes_ticket on potholes(ticket_number);
 update potholes set status = 'verified', funded = true where status = 'funded';
 create table if not exists photos (
@@ -617,6 +630,7 @@ const toSummary = (r: Row): PotholeSummary => ({
   funded: r.funded,
   ticketStatus: r.ticket_status,
   ticketNumber: r.ticket_number,
+  ticketClosedAt: iso(r.ticket_closed_at),
   source: r.source,
   votes: r.votes,
   photoCount: r.photo_count,
@@ -675,6 +689,15 @@ class PgStore implements Store {
     await this.q("update potholes set road_owner = $2, road_name = $3 where id = $1", [id, owner, name.slice(0, 80)]);
   }
 
+  async cityOrders() {
+    // City potholes from before this column existed count as listed: the feed is where they came from.
+    const rows = await this.q(
+      `select id, ticket_number, case when city_feed = '' and source = 'city' then 'listed' else city_feed end as feed
+       from potholes where status <> 'repaired' and ticket_number <> ''`,
+    );
+    return rows.map((r) => ({ id: r.id as number, ticketNumber: r.ticket_number as string, feed: r.feed as CityFeed }));
+  }
+
   async get(id: number, device: string): Promise<PotholeDetail | null> {
     const [row] = await this.q(SUMMARY_SQL + " where p.id = $1", [id]);
     if (!row) return null;
@@ -696,7 +719,6 @@ class PgStore implements Store {
       fixedCount: extra.fixed,
       damageReports: extra.damage,
       ticketFiledAt: iso(row.ticket_filed_at),
-      ticketClosedAt: iso(row.ticket_closed_at),
       photos: photos.map((f) => ({ id: f.id, kind: f.kind, createdAt: iso(f.created_at)! })),
       mine: { voted: extra.my_vote, stillThere: extra.my_still, fixed: extra.my_fixed },
     };
@@ -739,9 +761,9 @@ class PgStore implements Store {
   }
 
   async getPhoto(photoId: number, includeRejected = false) {
-    const [row] = await this.q("select data, mime, review from photos where id = $1", [photoId]);
+    const [row] = await this.q("select data, mime, kind, review from photos where id = $1", [photoId]);
     if (!row || (row.review === "rejected" && !includeRejected)) return null;
-    return { data: row.data as Buffer, mime: row.mime as string };
+    return { data: row.data as Buffer, mime: row.mime as string, kind: row.kind as PhotoKind };
   }
 
   async photoQueue(review: PhotoReview, limit: number) {
@@ -863,6 +885,7 @@ class PgStore implements Store {
         [potholeId, u.status],
       );
     }
+    if (u.cityFeed !== undefined) await this.q("update potholes set city_feed = $2 where id = $1", [potholeId, u.cityFeed]);
     if (u.funded !== undefined) await this.q("update potholes set funded = $2 where id = $1", [potholeId, u.funded]);
     if (u.proSeverity !== undefined)
       await this.q("update potholes set pro_severity = $2 where id = $1", [potholeId, u.proSeverity]);
