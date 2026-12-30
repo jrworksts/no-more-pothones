@@ -75,7 +75,7 @@ import type { MapMode } from "./CityMap";
 
 import MapGuard from "./MapGuard";
 import Leaderboard from "./Leaderboard";
-import type { Leaderboard as LeaderData } from "@/lib/leaderboard";
+import { TOP, type Leaderboard as LeaderData } from "@/lib/leaderboard";
 const CityMap = dynamic(() => import("./CityMap"), { ssr: false, loading: () => <div className="map" /> });
 const HAS_GOOGLE_3D = Boolean(process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY);
 /** Opening clip; empty string turns it off. */
@@ -661,14 +661,25 @@ export default function App() {
   /** Where this week's leaderboard puts the player right after a scoring action. */
   const lastRank = useRef<number | null>(null);
   const rankLine = async (): Promise<Payoff["lines"][number] | null> => {
-    const me = (await api<LeaderData>("/api/leaderboard").catch(() => null))?.me;
-    if (!me?.rank) return null;
+    const board = await api<LeaderData>("/api/leaderboard").catch(() => null);
+    const me = board?.me;
+    if (!board || !me?.rank) return null;
     const was = lastRank.current;
     lastRank.current = me.rank;
+    // First time in this week's top 10: the arcade moment.
+    if (me.rank <= TOP) {
+      let entered = false;
+      try {
+        entered = localStorage.getItem("nmp_top10") !== board.endsAt;
+        localStorage.setItem("nmp_top10", board.endsAt);
+      } catch {}
+      if (entered)
+        return { icon: "trophy", color: "#FFC940", text: `New high score! You're #${me.rank} on the Pothole Warriors board.${me.named ? "" : " Go enter your name."}` };
+    }
     const text =
       me.rank === 1
-        ? "You're #1 on this week's leaderboard."
-        : `${was && me.rank < was ? `You climbed to #${me.rank} this week!` : `You're #${me.rank} this week.`}${me.next ? ` ${me.next.gap.toLocaleString()} points to pass ${me.next.name}.` : ""}`;
+        ? "You're #1 on the Pothole Warriors board this week."
+        : `${was && me.rank < was ? `You climbed to #${me.rank} this week!` : `You're #${me.rank} this week.`}${me.next ? ` ${me.next.gap.toLocaleString()} point${me.next.gap === 1 ? "" : "s"} to pass ${me.next.name}.` : ""}`;
     return { icon: "trophy", color: "#FFC940", text };
   };
 
@@ -939,7 +950,7 @@ export default function App() {
             [
               ["map", "Map"],
               ["missions", "Missions"],
-              ["leaders", "Leaders"],
+              ["leaders", "Warriors"],
               ["impact", "Impact"],
             ] as [Tab, string][]
           ).map(([k, label]) => (
@@ -2058,7 +2069,7 @@ function Drawer({
   const titles: Record<Tab, string> = {
     map: "",
     missions: "Missions",
-    leaders: "Leaderboard",
+    leaders: "Pothole Warriors",
     crews: "Street Wars",
     impact: "Impact",
     mine: "My Corpus",
@@ -2076,7 +2087,7 @@ function Drawer({
       {(tab === "leaders" || tab === "crews") && (
         <div className="seg-toggle board-switch">
           <button className={tab === "leaders" ? "on" : ""} onClick={() => onTab("leaders")}>
-            🏆 Players
+            🕹️ Top 10
           </button>
           <button className={tab === "crews" ? "on" : ""} onClick={() => onTab("crews")}>
             🚩 Crews
@@ -2257,7 +2268,7 @@ function Mine({
         </span>
       </div>
       <button className="chip-btn see-leaders" onClick={onLeaders}>
-        🏆 See where you rank
+        🕹️ Pothole Warriors top 10
       </button>
       {player.badges.includes(FOUNDING_SCOUT) && (
         <div className="scout-badge">

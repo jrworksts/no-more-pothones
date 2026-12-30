@@ -2,11 +2,14 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api, track } from "@/lib/client";
-import { DAILY_CAP, LeaderRow, Leaderboard as Board, NAME_MAX, Period } from "@/lib/leaderboard";
+import { DAILY_CAP, LeaderRow, Leaderboard as Board, NAME_MAX, Period, TOP } from "@/lib/leaderboard";
 import { buzz, burst, sfx } from "@/lib/fx";
 import { XP } from "@/lib/xp";
 
-const MEDAL = ["🥇", "🥈", "🥉"];
+const points = (n: number) => `${n.toLocaleString()} ${n === 1 ? "point" : "points"}`;
+const place = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "TH" : (["TH", "ST", "ND", "RD"][n % 10] ?? "TH")}`;
+/** Arcade scores are zero-padded. */
+const score = (n: number) => String(n).padStart(6, "0");
 const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
 /** "3 finds · 5 checks": what earned the points. */
@@ -18,17 +21,18 @@ function deeds(r: LeaderRow) {
     r.photos && plural(r.photos, "photo"),
     r.votes && plural(r.votes, "vote"),
   ].filter(Boolean);
-  return parts.slice(0, 3).join(" · ");
+  return parts.join(" · ");
 }
 
 function timeLeft(endsAt: string) {
   const h = Math.max(0, (Date.parse(endsAt) - Date.now()) / 3600_000);
-  return h >= 48 ? `${Math.floor(h / 24)} days left` : h >= 1 ? `${plural(Math.floor(h), "hour")} left` : "Final hour";
+  return h >= 24 ? plural(Math.floor(h / 24), "day") : h >= 1 ? plural(Math.floor(h), "hour") : "Final hour";
 }
 
 export default function Leaderboard({ onPlay, say }: { onPlay: () => void; say: (msg: string) => void }) {
   const [period, setPeriod] = useState<Period>("week");
   const [boards, setBoards] = useState<Partial<Record<Period, Board>>>({});
+  const [openId, setOpenId] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const board = boards[period];
 
@@ -63,7 +67,7 @@ export default function Leaderboard({ onPlay, say }: { onPlay: () => void; say: 
 
   const share = async (rank: number) => {
     const url = window.location.origin;
-    const text = `I'm #${rank} on the No More Potholes leaderboard${period === "week" ? " this week" : ""}. Come help fix Corpus Christi, or try to pass me.`;
+    const text = `I'm #${rank} on the Pothole Warriors board${period === "week" ? " this week" : ""}. Come help fix Corpus Christi, or try to beat my score.`;
     track("share");
     if (navigator.share) await navigator.share({ title: "No More Potholes", text, url }).catch(() => {});
     else {
@@ -73,8 +77,7 @@ export default function Leaderboard({ onPlay, say }: { onPlay: () => void; say: 
   };
 
   const me = board?.me ?? null;
-  const podium = board && board.players.length >= 3 ? board.players.slice(0, 3) : [];
-  const rest = board ? board.players.slice(podium.length) : [];
+  const inTop = Boolean(board?.players.some((r) => r.me));
 
   return (
     <>
@@ -85,14 +88,65 @@ export default function Leaderboard({ onPlay, say }: { onPlay: () => void; say: 
           </button>
         ))}
       </div>
-      {!board && <p className="muted small">{failed ? "Couldn't load the leaderboard. Trying again in a moment." : "Loading the leaderboard..."}</p>}
+      {!board && <p className="muted small">{failed ? "Couldn't load the board. Trying again in a moment." : "Loading the board..."}</p>}
 
       {board && (
         <>
-          {me && (
+          <section className="arcade" key={period} aria-label={`Pothole Warriors, ${period === "week" ? "this week" : "all time"}`}>
+            <div className="arcade-top">
+              <span>
+                <em>You</em>
+                {score(me?.points ?? 0)}
+              </span>
+              <span>
+                <em>Hi-score</em>
+                {score(board.players[0]?.points ?? 0)}
+              </span>
+              <span>
+                <em>{period === "week" ? "Ends in" : "Warriors"}</em>
+                {period === "week" ? timeLeft(board.endsAt) : board.total}
+              </span>
+            </div>
+            <h3>
+              Top {TOP}
+              <small>Pothole Warriors</small>
+            </h3>
+            <ol>
+              <li className="arcade-head" aria-hidden>
+                <span>Rank</span>
+                <span>Name</span>
+                <span>Score</span>
+              </li>
+              {Array.from({ length: TOP }, (_, i) => {
+                const r = board.players[i];
+                return r ? (
+                  <Row key={r.id} r={r} i={i} open={openId === r.id} onToggle={() => setOpenId(openId === r.id ? null : r.id)} onProps={() => props(r)} />
+                ) : (
+                  <li key={i} className={`c${i} vacant`} style={{ animationDelay: `${i * 0.07}s` }}>
+                    <span className="line">
+                      <span>{place(i + 1)}</span>
+                      <span>Open spot</span>
+                      <span>------</span>
+                    </span>
+                  </li>
+                );
+              })}
+              {me?.rank && !inTop && <Row r={me} i={TOP} open={openId === me.id} onToggle={() => setOpenId(openId === me.id ? null : me.id)} onProps={() => {}} />}
+            </ol>
+            {me?.warrior ? (
+              <p className="arcade-tip">Tap a warrior to give props</p>
+            ) : (
+              <button className="arcade-start" onClick={onPlay}>
+                Report a pothole to enter
+              </button>
+            )}
+          </section>
+          {me?.warrior && (
             <MyRank
+              key={`${me.id}-${me.named}`}
               me={me}
               period={period}
+              cutoff={board.players[TOP - 1]?.points ?? 0}
               onShare={share}
               onRenamed={() => {
                 // Both lists show the name.
@@ -101,43 +155,7 @@ export default function Leaderboard({ onPlay, say }: { onPlay: () => void; say: 
               }}
             />
           )}
-          {period === "week" && (
-            <p className="race-clock">
-              <b>⏱ {timeLeft(board.endsAt)}</b> Everyone starts at zero again on Monday.
-            </p>
-          )}
-          {board.players.length === 0 && (
-            <div className="empty">
-              <p>Nobody is on {period === "week" ? "this week's" : "the"} board yet. Report one pothole and first place is yours.</p>
-              <button className="cta small" onClick={onPlay}>
-                Report a pothole
-              </button>
-            </div>
-          )}
-          {podium.length > 0 && (
-            <ol className="podium" aria-label="Top three">
-              {podium.map((r, i) => (
-                <li key={r.id} className={`p${i + 1} ${r.me ? "mine" : ""}`}>
-                  <span className="medal">{MEDAL[i]}</span>
-                  <strong>{r.name}</strong>
-                  <b>{r.points.toLocaleString()}</b>
-                  <PropsButton r={r} onClick={() => props(r)} />
-                </li>
-              ))}
-            </ol>
-          )}
-          {rest.length > 0 && (
-            <ol className="crew-list leader-list">
-              {rest.map((r) => (
-                <Row key={r.id} r={r} onProps={() => props(r)} />
-              ))}
-            </ol>
-          )}
-          {me?.rank && !board.players.some((r) => r.me) && (
-            <ol className="crew-list leader-list out-of-view">
-              <Row r={me} onProps={() => {}} />
-            </ol>
-          )}
+          {period === "week" && <p className="race-clock">Everyone starts at zero again on Monday.</p>}
           <details className="how-points">
             <summary>How points work</summary>
             <ul>
@@ -148,7 +166,7 @@ export default function Leaderboard({ onPlay, say }: { onPlay: () => void; say: 
               <li>Vote <b>+{XP.vote}</b></li>
             </ul>
             <p>
-              Up to {DAILY_CAP.report} finds, {DAILY_CAP.photo} photos, {DAILY_CAP.check} checks and {DAILY_CAP.vote} votes count each day. Fake
+              Report one pothole and you&apos;re a Pothole Warrior. Up to {DAILY_CAP.report} finds, {DAILY_CAP.photo} photos, {DAILY_CAP.check} checks and {DAILY_CAP.vote} votes count each day. Fake
               reports and photos lose their points. Bonus XP for streaks and installing the app raises your level, not your place here.
             </p>
           </details>
@@ -158,36 +176,47 @@ export default function Leaderboard({ onPlay, say }: { onPlay: () => void; say: 
   );
 }
 
-function Row({ r, onProps }: { r: LeaderRow; onProps: () => void }) {
+function Row({ r, i, open, onToggle, onProps }: { r: LeaderRow; i: number; open: boolean; onToggle: () => void; onProps: () => void }) {
   return (
-    <li className={r.me ? "mine" : ""}>
-      <span className="pos">{r.rank}</span>
-      <span className="grow">
-        <strong>{r.name}</strong>
-        <small>{deeds(r)}</small>
-      </span>
-      <b className="pts">{r.points.toLocaleString()}</b>
-      <PropsButton r={r} onClick={onProps} />
+    <li className={`c${i} ${r.me ? "mine" : ""}`} style={{ animationDelay: `${i * 0.07}s` }}>
+      <button className="line" onClick={onToggle} aria-expanded={open}>
+        <span>{place(r.rank!)}</span>
+        <span>{r.name}</span>
+        <span>{score(r.points)}</span>
+      </button>
+      {open && (
+        <div className="arcade-more">
+          <small>{deeds(r)}</small>
+          {r.me ? (
+            <span className="props-btn mine">👏 {r.props}</span>
+          ) : (
+            <button className={`props-btn ${r.propped ? "on" : ""}`} onClick={onProps} aria-pressed={r.propped}>
+              👏 {r.propped ? "Props given" : "Give props"} · {r.props}
+            </button>
+          )}
+        </div>
+      )}
     </li>
   );
 }
 
-function PropsButton({ r, onClick }: { r: LeaderRow; onClick: () => void }) {
-  if (r.me)
-    return (
-      <span className="props-btn mine" title="Props from other players">
-        👏 {r.props}
-      </span>
-    );
-  return (
-    <button className={`props-btn ${r.propped ? "on" : ""}`} onClick={onClick} aria-pressed={r.propped} aria-label={`Give ${r.name} props. ${r.props} so far`}>
-      👏 {r.props}
-    </button>
-  );
-}
-
-function MyRank({ me, period, onShare, onRenamed }: { me: NonNullable<Board["me"]>; period: Period; onShare: (rank: number) => void; onRenamed: () => void }) {
-  const [editing, setEditing] = useState(false);
+function MyRank({
+  me,
+  period,
+  cutoff,
+  onShare,
+  onRenamed,
+}: {
+  me: NonNullable<Board["me"]>;
+  period: Period;
+  /** Points of the last place on the board (0 while there are open spots). */
+  cutoff: number;
+  onShare: (rank: number) => void;
+  onRenamed: () => void;
+}) {
+  const highScore = Boolean(me.rank && me.rank <= TOP);
+  // Like the old machines: make the board, enter your name.
+  const [editing, setEditing] = useState(highScore && !me.named);
   const [name, setName] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -213,7 +242,7 @@ function MyRank({ me, period, onShare, onRenamed }: { me: NonNullable<Board["me"
         <span className="grow">
           <strong>{me.name}</strong>
           <small>
-            {me.points.toLocaleString()} points{period === "week" ? " this week" : ""}
+            {points(me.points)}{period === "week" ? " this week" : ""}
             {me.props > 0 && ` · 👏 ${plural(me.props, "prop")}`}
           </small>
         </span>
@@ -224,15 +253,24 @@ function MyRank({ me, period, onShare, onRenamed }: { me: NonNullable<Board["me"
         )}
       </div>
       <p>
-        {me.rank === 1
-          ? "You're in first place. Keep going, they're coming for you."
-          : me.rank && me.next
-            ? <><b>{me.next.gap.toLocaleString()} points</b> to pass {me.next.name}.</>
-            : "Report, check or vote on a pothole to get on the board."}
+        {me.rank === 1 ? (
+          "You have the high score. Keep going, they're coming for you."
+        ) : !me.rank ? (
+          "No points yet this week. Report, check or vote to get back on the board."
+        ) : highScore && me.next ? (
+          <>
+            <b>{points(me.next.gap)}</b> to pass {me.next.name}.
+          </>
+        ) : (
+          <>
+            <b>{points(cutoff - me.points + 1)}</b> to break into the top {TOP}.
+          </>
+        )}
       </p>
+      {editing && highScore && !me.named && <b className="enter-name">New high score! Enter your name</b>}
       {editing ? (
         <form className="name-form" onSubmit={save}>
-          <input autoFocus value={name} maxLength={NAME_MAX} onChange={(e) => setName(e.target.value)} placeholder="Player name" aria-label="Player name" autoComplete="off" />
+          <input autoFocus={me.named} value={name} maxLength={NAME_MAX} onChange={(e) => setName(e.target.value)} placeholder="Player name" aria-label="Player name" autoComplete="off" />
           <button className="cta small" disabled={busy || name.trim().length < 2}>
             Save
           </button>

@@ -1,12 +1,15 @@
 import { XP } from "./xp";
 
 /* ------------------------------------------------------------------
- * Player leaderboard. Points are worked out on the server from what each
+ * Pothole Warriors: the player top 10. Points are worked out on the server from what each
  * device really did (the browser's own XP is never trusted), so removing
  * a fake pothole or rejecting a photo takes its points back too.
  * ------------------------------------------------------------------ */
 
 export type Period = "week" | "all";
+
+/** Arcade rules: ten places. */
+export const TOP = 10;
 
 /** One thing a device did on a pothole. */
 export interface Activity {
@@ -48,7 +51,7 @@ export interface Leaderboard {
   endsAt: string;
   total: number;
   players: LeaderRow[];
-  me: (LeaderRow & { named: boolean; next: { name: string; gap: number } | null }) | null;
+  me: (LeaderRow & { named: boolean; /** Has reported at least one pothole, which is what puts a player on the board. */ warrior: boolean; next: { name: string; gap: number } | null }) | null;
 }
 
 /** How many of each count per day, so nobody tops the board by tapping through the map from the couch. */

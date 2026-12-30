@@ -8,7 +8,7 @@ export async function POST(req: Request) {
   const to = String(body?.to || "");
   if (!/^[0-9a-f]{16}$/.test(to)) return bad("Bad request");
   const device = await deviceId();
-  if (device.isNew) return bad("Earn your first points, then you can give props.", 403);
+  if (device.isNew) return bad("Report your first pothole, then you can give props.", 403);
   const why = await giveProps(device.id, to);
   return why ? bad(why, 403) : json({ ok: true });
 }

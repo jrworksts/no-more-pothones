@@ -4,7 +4,7 @@ import { promises as fs } from "fs";
 import path from "path";
 import { Pool } from "pg";
 import { getStore } from "./store";
-import { LeaderRow, Leaderboard, Period, Score, autoName, nameKey, scorePlayers, weekOf } from "./leaderboard";
+import { LeaderRow, Leaderboard, Period, Score, TOP, autoName, nameKey, scorePlayers, weekOf } from "./leaderboard";
 
 /* ------------------------------------------------------------------
  * Player profiles for the leaderboard: a public name, the devices that
@@ -221,7 +221,7 @@ const ownerOf = async (device: string) => (await db().links()).get(device) ?? de
 
 const strip = ({ last: _last, ...s }: Score) => s;
 
-export async function leaderboard(period: Period, device: string | null, limit = 25): Promise<Leaderboard> {
+export async function leaderboard(period: Period, device: string | null, limit = TOP): Promise<Leaderboard> {
   const [rows, links, profiles, props] = await Promise.all([getStore().activity(), db().links(), db().profiles(), db().props()]);
   const owner = (d: string) => links.get(d) ?? d;
   const week = weekOf();
@@ -238,9 +238,11 @@ export async function leaderboard(period: Period, device: string | null, limit =
     return { ...s, id, rank, name: byDevice.get(d)?.name || autoName(id), props: received.get(id) || 0, me: d === mine, propped: given.has(id) };
   };
 
+  // Reporting a pothole (ever, not just this week) is what makes someone a Pothole Warrior.
+  const warriors = new Set(rows.filter((r) => r.kind === "report").map((r) => owner(r.device)));
   const scores = scorePlayers(rows, owner, period === "week" ? week.start : 0);
   const ranked = [...scores.entries()]
-    .filter(([d, s]) => s.points > 0 && !byDevice.get(d)?.hidden)
+    .filter(([d, s]) => s.points > 0 && warriors.has(d) && !byDevice.get(d)?.hidden)
     .sort((a, b) => b[1].points - a[1].points || a[1].last - b[1].last)
     .map(([d, s], i) => row(d, strip(s), i + 1));
 
@@ -251,7 +253,7 @@ export async function leaderboard(period: Period, device: string | null, limit =
     const base = ranked[i] ?? row(mine, score ? strip(score) : { points: 0, reports: 0, checks: 0, photos: 0, fixes: 0, votes: 0 }, null);
     // Not on the board yet: the next goal is the last player on it.
     const ahead = i > 0 ? ranked[i - 1] : i < 0 && !byDevice.get(mine)?.hidden ? ranked[ranked.length - 1] : undefined;
-    me = { ...base, named: Boolean(byDevice.get(mine)?.name), next: ahead ? { name: ahead.name, gap: ahead.points - base.points + 1 } : null };
+    me = { ...base, named: Boolean(byDevice.get(mine)?.name), warrior: warriors.has(mine), next: ahead ? { name: ahead.name, gap: ahead.points - base.points + 1 } : null };
   }
   return { period, endsAt: new Date(week.end).toISOString(), total: ranked.length, players: ranked.slice(0, limit), me };
 }
@@ -261,8 +263,8 @@ export const setPlayerName = async (device: string, name: string) => db().setNam
 /** Props: one per player per week. Returns why not, or null when it worked. */
 export async function giveProps(device: string, to: string): Promise<string | null> {
   const board = await leaderboard("all", device, Infinity);
-  // Only people who have helped can praise, so cleared cookies can't pump someone up.
-  if (!board.me?.rank) return "Earn your first points, then you can give props.";
+  // Only warriors can praise, so cleared cookies can't pump someone up.
+  if (!board.me?.rank) return "Report your first pothole, then you can give props.";
   const player = board.players.find((p) => p.id === to);
   if (!player) return "That player isn't on the board anymore.";
   if (player.me) return "You can't give yourself props. Nice try.";
