@@ -740,3 +740,17 @@ button { -webkit-tap-highlight-color: transparent; }
 .how-points ul { margin: 6px 0; padding-left: 18px; line-height: 1.7; }
 .how-points b { color: var(--purple); }
 .see-leaders { align-self: flex-start; }
+
+/* "Is it fixed?" missions: potholes that came off the city's list */
+.gold, .kicker.gold, .xp-badge.gold, .fix-quest .kicker { color: #FFD84D; }
+.quest.fix-quest { border-color: rgba(255,216,77,.45); box-shadow: 0 0 0 1px rgba(255,216,77,.15), 0 18px 40px rgba(0,0,0,.45), 0 0 30px rgba(255,216,77,.12); }
+.fix-segs i.on { background: #FFD84D; box-shadow: 0 0 10px rgba(255,216,77,.6); }
+.fix-segs b { white-space: nowrap; }
+.mission-kinds button.on.fix { background: rgba(255,216,77,.18); color: #FFD84D; }
+.follow-btn.fix-btn { border-color: #FFD84D; background: rgba(255,216,77,.1); color: #FFD84D; }
+.answer-row.fix-first .answer.fixed { order: -1; }
+.fix-why { margin: 0; font-size: 14.5px; line-height: 1.4; opacity: .9; }
+/* The legend has one more marker now: drop its block colors before it runs under the mission card. */
+.legend em { white-space: nowrap; }
+@media (max-width: 1640px) { .legend .legend-sep, .legend .legend-sep ~ span { display: none; } }
+@media (max-width: 1460px) { .legend { display: none; } }

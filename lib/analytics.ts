@@ -19,6 +19,7 @@ export const EVENTS = [
   "photo",
   "share",
   "follow",
+  "fix_mission", // took an "Is it fixed?" mission
 ] as const;
 export type AnalyticsEvent = (typeof EVENTS)[number];
 const ACTIONS: AnalyticsEvent[] = ["vote", "check", "report", "photo"];

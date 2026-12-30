@@ -1,4 +1,5 @@
 import "server-only";
+import type { PhotoKind } from "./types";
 import Anthropic from "@anthropic-ai/sdk";
 import { getStore, type PhotoReview } from "./store";
 import { SITE, sendOwner } from "./alerts";
@@ -30,19 +31,28 @@ Decide what this photo shows:
 - "unsure": a road is visible but you cannot tell whether there is damage, or the photo is too unclear to judge.
 Only answer "not_pothole" when you are confident. Give a short reason (under 15 words).`;
 
-const SCHEMA = {
+/** "After" photos turn a pothole green on their own, so they have to show a repair, not just a road. */
+const AFTER_PROMPT = `You check "it's fixed" photos for a Corpus Christi, Texas pothole game. A player says a pothole at this spot was repaired and took this photo as proof. An approved photo marks the pothole fixed for the whole city.
+Decide what this photo shows:
+- "fixed": a road, street, alley or parking lot surface at the spot with no open pothole: a patch, a filled hole, fresh asphalt, or smooth pavement. Ordinary cracks and rough patches are fine.
+- "not_fixed": an open, unfilled pothole is clearly visible, or the photo clearly shows no road surface at all, e.g. a selfie, a pet, a screenshot, a meme, an indoor scene, a blank frame, or anything offensive or explicit.
+- "unsure": a road is visible but it is too dark, blurry or far away to tell whether a hole is still open.
+Only answer "fixed" or "not_fixed" when you are confident. Give a short reason (under 15 words).`;
+
+const VERDICTS = { before: ["pothole", "not_pothole", "unsure"], after: ["fixed", "not_fixed", "unsure"] } as const;
+const schemaFor = (kind: PhotoKind) => ({
   type: "object",
   properties: {
-    verdict: { type: "string", enum: ["pothole", "not_pothole", "unsure"] },
+    verdict: { type: "string", enum: [...VERDICTS[kind]] },
     reason: { type: "string" },
   },
   required: ["verdict", "reason"],
   additionalProperties: false,
-} as const;
+});
 
-type Verdict = "pothole" | "not_pothole" | "unsure";
+type Verdict = (typeof VERDICTS)[PhotoKind][number];
 
-async function classify(data: Buffer, mime: string): Promise<{ verdict: Verdict; reason: string }> {
+async function classify(data: Buffer, mime: string, kind: PhotoKind): Promise<{ verdict: Verdict; reason: string }> {
   const media = (["image/jpeg", "image/png", "image/webp", "image/gif"].includes(mime) ? mime : "image/jpeg") as
     | "image/jpeg"
     | "image/png"
@@ -53,13 +63,13 @@ async function classify(data: Buffer, mime: string): Promise<{ verdict: Verdict;
     max_tokens: 2000,
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default",
-    output_config: { effort: "low", format: { type: "json_schema", schema: SCHEMA } },
+    output_config: { effort: "low", format: { type: "json_schema", schema: schemaFor(kind) } },
     messages: [
       {
         role: "user",
         content: [
           { type: "image", source: { type: "base64", media_type: media, data: data.toString("base64") } },
-          { type: "text", text: PROMPT },
+          { type: "text", text: kind === "after" ? AFTER_PROMPT : PROMPT },
         ],
       },
     ],
@@ -67,11 +77,11 @@ async function classify(data: Buffer, mime: string): Promise<{ verdict: Verdict;
   if (res.stop_reason === "refusal") return { verdict: "unsure", reason: "AI declined to look at this one" };
   const text = res.content.map((b) => (b.type === "text" ? b.text : "")).join("");
   const out = JSON.parse(text) as { verdict: Verdict; reason: string };
-  if (!["pothole", "not_pothole", "unsure"].includes(out.verdict)) throw new Error("bad verdict");
+  if (!(VERDICTS[kind] as readonly string[]).includes(out.verdict)) throw new Error("bad verdict");
   return { verdict: out.verdict, reason: String(out.reason || "").slice(0, 140) };
 }
 
-const REVIEW: Record<Verdict, PhotoReview | null> = { pothole: "ok", not_pothole: "rejected", unsure: null };
+const REVIEW: Record<Verdict, PhotoReview | null> = { pothole: "ok", not_pothole: "rejected", fixed: "ok", not_fixed: "rejected", unsure: null };
 
 /** Checks one photo and stores the result. Returns the verdict, or null when skipped. */
 export async function checkPhoto(photoId: number): Promise<Verdict | null> {
@@ -81,7 +91,7 @@ export async function checkPhoto(photoId: number): Promise<Verdict | null> {
     const store = getStore();
     const photo = await store.getPhoto(photoId, true);
     if (!photo) return null;
-    const { verdict, reason } = await classify(photo.data, photo.mime);
+    const { verdict, reason } = await classify(photo.data, photo.mime, photo.kind);
     await store.setAiResult(photoId, `${verdict}: ${reason}`, REVIEW[verdict]);
     console.log(`[photo-check] #${photoId} ${verdict} (${reason})`);
     if (verdict === "unsure") await emailUnsure([{ id: photoId, reason }]).catch((e) => console.error("[photo-check] email", e));

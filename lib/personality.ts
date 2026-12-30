@@ -1,4 +1,4 @@
-import type { PotholeSummary } from "./types";
+import { isFixCheck, type PotholeSummary } from "./types";
 
 /* ------------------------------------------------------------------
  * Pothole personalities: a stable nickname and a one-liner for every
@@ -66,6 +66,7 @@ function daysSince(iso: string) {
 /** One line of attitude, with a real fact mixed in when there is one worth telling. */
 export function oneLiner(p: PotholeSummary) {
   if (p.status === "repaired") return "Retired. Filled and confirmed by neighbors. Rest in pieces.";
+  if (isFixCheck(p)) return "Vanished from the city's list. Filled for good, or just lying low?";
   if (p.status === "scheduled") return "Knows its days are numbered. A repair is on the calendar.";
   const base = LINES[seed(p.id, 2) % LINES.length];
   const days = daysSince(p.createdAt);

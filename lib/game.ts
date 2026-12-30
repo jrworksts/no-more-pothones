@@ -1,6 +1,6 @@
 "use client";
 
-import { NEIGHBORHOODS, PotholeSummary, STALE_DAYS, distanceMeters, needsVerification } from "./types";
+import { NEIGHBORHOODS, PotholeSummary, STALE_DAYS, distanceMeters, isFixCheck, needsVerification } from "./types";
 import { XP } from "./xp";
 
 /* ------------------------------------------------------------------
@@ -25,6 +25,8 @@ export interface Player {
   xp: number;
   /** Potholes this device has already checked, so "next check" moves on. */
   checked: number[];
+  /** Potholes this device marked fixed, so "Is it fixed?" missions move on while others confirm. */
+  fixMarked?: number[];
   /** Potholes this device follows, with what they looked like when last seen. */
   follows: Record<string, Snapshot>;
   neighborhood: string | null;
@@ -98,6 +100,7 @@ export function loadPlayer(): Player {
       return {
         xp: p.xp,
         checked: p.checked || [],
+        fixMarked: Array.isArray(p.fixMarked) ? p.fixMarked : [],
         follows: p.follows || {},
         neighborhood: p.neighborhood ?? null,
         days: p.days || [],
@@ -126,6 +129,9 @@ export function award(p: Player, action: XpAction): Player {
 export function markChecked(p: Player, id: number): Player {
   return p.checked.includes(id) ? p : { ...p, checked: [...p.checked, id].slice(-500) };
 }
+
+export const markFixed = (p: Player, id: number): Player =>
+  p.fixMarked?.includes(id) ? p : { ...p, fixMarked: [...(p.fixMarked || []), id].slice(-500) };
 
 /** Consecutive days with a contribution, counting today or yesterday as the latest. */
 export function streak(p: Player) {
@@ -167,9 +173,10 @@ export function rankOf(xp: number) {
  * Map beacons
  * ------------------------------------------------------------------ */
 
-export type BeaconKind = "check" | "reported" | "hazard" | "scheduled" | "fixed";
+export type BeaconKind = "fixcheck" | "check" | "reported" | "hazard" | "scheduled" | "fixed";
 
 export const BEACON: Record<BeaconKind, { label: string; hex: string; rgb: [number, number, number] }> = {
+  fixcheck: { label: "Is it fixed?", hex: "#FFD84D", rgb: [255, 216, 77] },
   check: { label: "Needs a check", hex: "#CE8AFF", rgb: [206, 138, 255] },
   reported: { label: "Reported", hex: "#FF7800", rgb: [255, 120, 0] },
   hazard: { label: "Confirmed hazard", hex: "#FF4D4D", rgb: [255, 77, 77] },
@@ -179,6 +186,7 @@ export const BEACON: Record<BeaconKind, { label: string; hex: string; rgb: [numb
 
 export function beaconOf(p: PotholeSummary): BeaconKind {
   if (p.status === "repaired") return "fixed";
+  if (isFixCheck(p)) return "fixcheck";
   if (p.status === "scheduled") return "scheduled";
   if (needsVerification(p)) return "check";
   if (p.status === "verified") return "hazard";
@@ -241,6 +249,17 @@ export function crews(
     .sort((a, b) => b.xp - a.xp || b.pct - a.pct || b.total - a.total);
 }
 
+/** The next "Is it fixed?" mission: nearest to a point if given, else in the player's neighborhood, most votes first. */
+export function nextFix(potholes: PotholeSummary[], neighborhood: string | null, near?: { lat: number; lng: number }, skip: number[] = []) {
+  const done = new Set(skip);
+  let list = potholes.filter((p) => isFixCheck(p) && !done.has(p.id));
+  if (!list.length) return null;
+  if (near) return list.reduce((a, b) => (distanceMeters(near.lat, near.lng, a.lat, a.lng) <= distanceMeters(near.lat, near.lng, b.lat, b.lng) ? a : b));
+  const mine = list.filter((p) => p.neighborhood === neighborhood);
+  if (mine.length) list = mine;
+  return list.reduce((a, b) => (b.votes > a.votes ? b : a));
+}
+
 /** The next pothole to check: in the player's neighborhood if set, nearest to a point if given. */
 export function nextCheck(
   potholes: PotholeSummary[],
@@ -249,7 +268,7 @@ export function nextCheck(
   skip: number[] = [],
 ) {
   const done = new Set(skip);
-  let list = potholes.filter((p) => needsVerification(p) && !done.has(p.id));
+  let list = potholes.filter((p) => needsVerification(p) && !isFixCheck(p) && !done.has(p.id));
   // Prefer ones nobody has looked at recently.
   const fresh = list.filter((p) => !recentlyChecked(p));
   if (fresh.length) list = fresh;
@@ -317,7 +336,7 @@ export function followUpdates(pl: Player, potholes: PotholeSummary[]): FollowUpd
     }
     if (old.ticketStatus !== p.ticketStatus) {
       if (p.ticketStatus === "filed") lines.push("The city has a work order for it now.");
-      if (p.ticketStatus === "closed") lines.push("The city closed its work order. Did they fix it?");
+      if (p.ticketStatus === "closed") lines.push("It came off the city's work list. Is it fixed?");
     }
     if (p.lastConfirmedAt > old.lastConfirmedAt && old.status === p.status) lines.push("A neighbor checked it again.");
     if (p.photoCount > old.photoCount) lines.push("New photo added.");

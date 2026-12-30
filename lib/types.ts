@@ -15,7 +15,7 @@ export type TicketStatus = (typeof TICKET_STATUSES)[number];
 export const TICKET_LABEL: Record<TicketStatus, string> = {
   not_filed: "Not with the city yet",
   filed: "City work order open",
-  closed: "City closed the work order",
+  closed: "Off the city's work list",
 };
 
 /** Distinct devices that must say "still there" before a report becomes community verified. */
@@ -39,6 +39,8 @@ export interface PotholeSummary {
   funded: boolean;
   ticketStatus: TicketStatus;
   ticketNumber: string;
+  /** When it came off the city's list (or an admin closed the ticket). */
+  ticketClosedAt: string | null;
   source: PotholeSource;
   votes: number;
   photoCount: number;
@@ -65,7 +67,6 @@ export interface PotholeDetail extends PotholeSummary {
   damageReports: number;
   photos: Photo[];
   ticketFiledAt: string | null;
-  ticketClosedAt: string | null;
   /** What this device has already done on this pothole. */
   mine: { voted: boolean; stillThere: boolean; fixed: boolean };
 }
@@ -89,7 +90,11 @@ export type PotholeSource = "community" | "city";
 /** Who maintains the road: decides who can fix it. "" = not checked yet. */
 export type RoadOwner = "city" | "txdot" | "county" | "private" | "unknown" | "";
 
+/** Whether the city's work-order feed lists it: "listed", "dropped" (was listed, now gone), or "" (never seen there). */
+export type CityFeed = "" | "listed" | "dropped";
+
 export interface AdminUpdate {
+  cityFeed?: CityFeed;
   status?: Status;
   funded?: boolean;
   ticketStatus?: TicketStatus;
@@ -157,9 +162,16 @@ export function neighborhoodOf(lat: number, lng: number) {
   return best.name;
 }
 
+/**
+ * "Is it fixed?" mission: it came off the city's work list and nobody has said it's still there since.
+ * The city's feed never says why an order is gone, so only neighbors can tell.
+ */
+export const isFixCheck = (p: PotholeSummary) =>
+  p.status !== "repaired" && p.ticketStatus === "closed" && !!p.ticketClosedAt && p.lastConfirmedAt < p.ticketClosedAt;
+
 export const needsVerification = (p: PotholeSummary, now = Date.now()) =>
   p.status !== "repaired" &&
-  (p.status === "reported" || now - new Date(p.lastConfirmedAt).getTime() > STALE_DAYS * 86400000);
+  (isFixCheck(p) || p.status === "reported" || now - new Date(p.lastConfirmedAt).getTime() > STALE_DAYS * 86400000);
 
 export function distanceMeters(aLat: number, aLng: number, bLat: number, bLng: number) {
   const R = 6371000;

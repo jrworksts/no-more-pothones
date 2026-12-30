@@ -23,8 +23,8 @@ const TABS: { id: Tab; label: string; hint: string }[] = [
   { id: "waiting", label: "City work order open", hint: "The city has a work order or 311 ticket, and it isn't confirmed fixed yet." },
   {
     id: "fixed_unconfirmed",
-    label: "311 closed, not confirmed fixed",
-    hint: "The city closed the ticket, but neighbors haven't confirmed the repair. A closed ticket isn't always a fixed pothole.",
+    label: "Off the city's list, not confirmed fixed",
+    hint: "It left the city's work-order feed (or you closed the ticket), but neighbors haven't confirmed the repair. Players see these as \"Is it fixed?\" missions.",
   },
   { id: "all", label: "All", hint: "Every pothole on the map." },
 ];
@@ -140,6 +140,7 @@ interface SyncResult {
   added: number;
   linked: number;
   alreadyKnown: number;
+  dropped: number;
   error?: string;
 }
 
@@ -169,7 +170,7 @@ function SyncStatus({ token, onDone }: { token: string; onDone: () => void }) {
         {last
           ? last.error
             ? `Last sync failed: ${last.error}`
-            : `Last sync ${new Date(last.at).toLocaleString()}: ${last.inFeed} pothole work orders in the city feed, ${last.added} added, ${last.linked} linked to resident reports.${last.feedUpdatedAt ? ` City last updated the feed ${new Date(last.feedUpdatedAt).toLocaleDateString()}.` : ""}`
+            : `Last sync ${new Date(last.at).toLocaleString()}: ${last.inFeed} pothole work orders in the city feed, ${last.added} added, ${last.linked} linked to resident reports, ${last.dropped} came off the list.${last.feedUpdatedAt ? ` City last updated the feed ${new Date(last.feedUpdatedAt).toLocaleDateString()}.` : ""}`
           : "No sync since the server started."}
       </span>
     </div>

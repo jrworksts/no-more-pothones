@@ -254,12 +254,18 @@ export function alertDb(): AlertDb {
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const nameOf = (p: PotholeSummary) => p.nickname || p.street || `Pothole #${p.id}`;
 
+const OFF_LIST = "It came off the city's work list. The city doesn't say why. Next time you pass by, tell us: is it fixed?";
+
+/** The only news is that it came off the city's list. These arrive in batches, so they're sent as one message. */
+export const onlyOffList = (p: PotholeSummary, lastStatus: string, lastTicket: string) =>
+  p.status === lastStatus && p.ticketStatus === "closed" && lastTicket !== "closed";
+
 /** What changed, in plain words, or null if nothing worth an email. */
 export function changeLine(p: PotholeSummary, lastStatus: string, lastTicket: string): string | null {
   const lines: string[] = [];
   if (p.ticketStatus !== lastTicket) {
     if (p.ticketStatus === "filed") lines.push(`The city opened a work order${p.ticketNumber ? ` (#${p.ticketNumber})` : ""}.`);
-    if (p.ticketStatus === "closed") lines.push("The city closed its work order. Drive by and help confirm it's really fixed.");
+    if (p.ticketStatus === "closed") lines.push(OFF_LIST);
   }
   if (p.status !== lastStatus) {
     const s = p.status as Status;
@@ -312,9 +318,42 @@ export async function runAlerts() {
     const [subs, list] = await Promise.all([db.subs(), getStore().list()]);
     const byId = new Map(list.map((p) => [p.id, p]));
     const keys = new Map<string, string>();
+    const offList = new Map<string, { s: Sub; p: PotholeSummary }[]>();
+    for (const s of subs) {
+      const p = byId.get(s.potholeId);
+      if (p && onlyOffList(p, s.lastStatus, s.lastTicket)) offList.set(s.email, [...(offList.get(s.email) ?? []), { s, p }]);
+    }
+    for (const [email, items] of offList) {
+      if (items.length < 2) continue; // One pothole gets the normal email below.
+      const key = (await db.personByEmail(email))?.key;
+      if (!key) continue;
+      const stopAll = `${SITE}/api/alerts/unsubscribe?all=1&k=${key}`;
+      const title = `Are these ${items.length} potholes fixed?`;
+      const intro = "These potholes you follow came off the city's work list. The city doesn't say why. Next time you pass by, tell us what you see.";
+      const html = layout(
+        title,
+        `<p style="font-size:16px;line-height:1.5">${intro}</p><ul style="font-size:16px;line-height:1.7;padding-left:20px">${items
+          .map(({ p }) => `<li><a style="color:#CE8AFF" href="${SITE}/?p=${p.id}">${esc(nameOf(p))}</a></li>`)
+          .join("")}</ul>${button(`${SITE}/?p=${items[0].p.id}`, "Check the first one")}`,
+        `You're getting this because you asked for updates on these potholes. <a style="color:#CE8AFF" href="${stopAll}">Stop all emails</a><br>Let's make Corpus Christi the first pothole-free city in America.`,
+      );
+      const text = `${intro}\n${items.map(({ p }) => `${nameOf(p)}: ${SITE}/?p=${p.id}`).join("\n")}\n\nStop all emails: ${stopAll}`;
+      try {
+        await send(email, title, html, text, stopAll);
+        sent++;
+        for (const { s, p } of items) {
+          await db.mark(s.token, p.status, p.ticketStatus);
+          Object.assign(s, { lastStatus: p.status, lastTicket: p.ticketStatus });
+        }
+      } catch (e) {
+        console.error("[alerts] send failed", (e as Error).message);
+      }
+    }
+    const batched = new Set([...offList].filter(([, v]) => v.length > 1).map(([email]) => email));
     for (const s of subs) {
       const p = byId.get(s.potholeId);
       if (!p) continue;
+      if (batched.has(s.email) && onlyOffList(p, s.lastStatus, s.lastTicket)) continue; // Batch failed: retried next run.
       const line = changeLine(p, s.lastStatus, s.lastTicket);
       if (!line) {
         if (p.status !== s.lastStatus || p.ticketStatus !== s.lastTicket) await db.mark(s.token, p.status, p.ticketStatus);

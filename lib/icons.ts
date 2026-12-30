@@ -7,6 +7,7 @@ export const GLYPH: Record<string, string> = {
   hazard: '<path d="M12 3.5 22 20H2L12 3.5Z"/><path d="M12 10v4.5"/><path d="M12 17.3v.1"/>',
   wrench:
     '<path d="M14.7 6.3a4.5 4.5 0 0 0-5.9 5.9L3.5 17.5a1.8 1.8 0 0 0 2.5 2.5l5.3-5.3a4.5 4.5 0 0 0 5.9-5.9l-2.7 2.7-2.4-.4-.4-2.4 2.7-2.7Z"/>',
+  question: '<path d="M8 8.8a4 4 0 1 1 5.8 3.6c-1.2.6-1.8 1.4-1.8 2.8"/><path d="M12 19v.1"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>',
@@ -29,6 +30,7 @@ export const GLYPH: Record<string, string> = {
 };
 
 export const BEACON_GLYPH: Record<BeaconKind, string> = {
+  fixcheck: "question",
   check: "eye",
   reported: "alert",
   hazard: "hazard",
