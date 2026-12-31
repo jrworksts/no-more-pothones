@@ -58,7 +58,7 @@ export default function Feedback({ screen, onClose }: { screen: string; onClose:
       <div ref={box} tabIndex={-1} className="payoff feedback glass clip" role="dialog" aria-modal="true" aria-labelledby="feedback-title" onClick={(e) => e.stopPropagation()}>
         {sent ? (
           <div className="feedback-done" role="status">
-            <span className="feedback-burst">{picked?.emoji}</span>
+            <span className="feedback-burst">🙌</span>
             <h2 className="display" id="feedback-title">
               Got it. You rock.
             </h2>
