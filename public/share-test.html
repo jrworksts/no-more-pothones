@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<!-- Temporary: checks whether iPhone's share menu offers "Add to Home Screen" when a page opens it. Not linked from the game. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Share menu test</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<style>
+body { margin: 0; min-height: 100vh; min-height: 100dvh; box-sizing: border-box; padding: 24px; display: flex; flex-direction: column; justify-content: center; gap: 18px; background: #101727; color: #FFF5DF; font: 18px/1.45 -apple-system, system-ui, sans-serif; }
+h1 { margin: 0; font-size: 30px; line-height: 1.1; }
+ol { margin: 0; padding-left: 24px; display: grid; gap: 8px; }
+button { padding: 18px; border: 0; border-radius: 8px; background: #FF7800; color: #101727; font: inherit; font-size: 21px; font-weight: 800; }
+#msg { margin: 0; min-height: 1.45em; color: #CE8AFF; }
+</style>
+</head>
+<body>
+<h1>Share menu test</h1>
+<ol>
+<li>Tap the button.</li>
+<li>Scroll the menu all the way down. Tap <b>View More</b> if you see it.</li>
+<li>Look for <b>Add to Home Screen</b>.</li>
+</ol>
+<button id="go">Open the share menu</button>
+<p id="msg" role="status"></p>
+<script>
+var msg = document.getElementById("msg");
+document.getElementById("go").addEventListener("click", function () {
+  msg.textContent = "";
+  if (!navigator.share) { msg.textContent = "This browser can't open the share menu. Try Safari."; return; }
+  navigator.share({ title: "No More Potholes", url: location.origin + "/" }).catch(function (e) {
+    if (e.name !== "AbortError") msg.textContent = "The menu didn't open: " + e.name;
+  });
+});
+</script>
+</body>
+</html>
