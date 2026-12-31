@@ -1,6 +1,7 @@
 import { bad, deviceId, json, rateLimited, withDevice } from "@/lib/http";
 import { EMAILS_PER_DAY, feedbackDb, PER_DAY, PER_DEVICE_DAY } from "@/lib/feedback";
 import { SITE, sendOwner } from "@/lib/alerts";
+import { feedbackEmail } from "@/lib/feedbackEmail";
 import { FEEDBACK_KINDS, FEEDBACK_MAX } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -37,16 +38,8 @@ export async function POST(req: Request) {
   emailed = emailed.filter((t) => Date.now() - t < 86400000);
   if (message && emailed.length < EMAILS_PER_DAY) {
     emailed.push(Date.now());
-    const from = `${item.platform}${item.email ? `, ${item.email}` : ""}`;
-    void sendOwner(
-      `${kind.emoji} Site feedback: ${kind.label}`,
-      `<div style="font-family:system-ui,sans-serif"><p style="white-space:pre-wrap">${escapeHtml(message)}</p><p style="color:#667">${escapeHtml(from)}</p><p><a href="${SITE}/admin">See all feedback</a></p></div>`,
-      `${message}\n\n${from}\n\nSee all feedback: ${SITE}/admin`,
-    ).catch((e) => console.error("[feedback] owner email", e));
+    const mail = feedbackEmail(item, SITE);
+    void sendOwner(mail.subject, mail.html, mail.text).catch((e) => console.error("[feedback] owner email", e));
   }
   return withDevice(json({ ok: true }), device);
-}
-
-function escapeHtml(s: string) {
-  return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 }
