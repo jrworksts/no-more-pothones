@@ -21,6 +21,9 @@ export const EVENTS = [
   "follow",
   "fix_mission", // took an "Is it fixed?" mission
   "feedback", // sent feedback about the site
+  "install_guide", // opened the add to home screen guide
+  "install_open_browser", // left an in-app browser to add it
+  "installed", // opened or installed the app
 ] as const;
 export type AnalyticsEvent = (typeof EVENTS)[number];
 const ACTIONS: AnalyticsEvent[] = ["vote", "check", "report", "photo"];
