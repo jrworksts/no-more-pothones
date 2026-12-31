@@ -4,6 +4,8 @@ import { byPriority } from "@/lib/priority";
 import { useCallback, useEffect, useState } from "react";
 import {
   CITY_311_URL,
+  FEEDBACK_KINDS,
+  FeedbackKind,
   PotholeDetail,
   PotholeSummary,
   STATUSES,
@@ -110,6 +112,7 @@ export default function Admin() {
         </div>
       </div>
       <LaunchStats token={token} />
+      <FeedbackInbox token={token} />
       <PrizeClaims token={token} />
       <Players token={token} />
       <PhotoReview token={token} onChanged={refresh} />
@@ -598,6 +601,90 @@ function PrizeClaims({ token }: { token: string }) {
           ))}
         </tbody>
       </table>
+    </section>
+  );
+}
+
+interface FeedbackRow {
+  id: number;
+  kind: FeedbackKind;
+  message: string;
+  email: string;
+  screen: string;
+  platform: string;
+  done: boolean;
+  createdAt: string;
+}
+
+function FeedbackInbox({ token }: { token: string }) {
+  const [data, setData] = useState<{ total: number; open: number; items: FeedbackRow[] } | null>(null);
+  const [error, setError] = useState("");
+  const [showDone, setShowDone] = useState(false);
+  const auth = { authorization: `Bearer ${token}` };
+  const load = useCallback(async () => {
+    try {
+      setData(await api("/api/admin/feedback", { headers: auth }));
+      setError("");
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    load();
+  }, [load]);
+  const post = async (body: Record<string, unknown>) => {
+    await api("/api/admin/feedback", { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify(body) }).catch((e) => alert((e as Error).message));
+    load();
+  };
+  const items = data?.items.filter((f) => showDone || !f.done) ?? [];
+  return (
+    <section className="prize-claims">
+      <h2>
+        Visitor feedback {!!data?.open && <span className="pill">{data.open} new</span>}
+      </h2>
+      <p className="muted small">What people sent from the Feedback button on the map. Only you see this.</p>
+      {error && <p className="error">Couldn&apos;t load feedback: {error}</p>}
+      {data && items.length === 0 && <p className="muted">{data.total ? "All caught up." : "Nothing yet."}</p>}
+      <table className="claims">
+        <tbody>
+          {items.map((f) => {
+            const k = FEEDBACK_KINDS.find((x) => x.id === f.kind);
+            return (
+              <tr key={f.id} className={f.done ? "sent" : ""}>
+                <td>
+                  <b>
+                    {k?.emoji} {k?.label}
+                  </b>
+                  <div className="feedback-text">{f.message || <span className="muted">No message</span>}</div>
+                  <span className="muted small">
+                    {new Date(f.createdAt).toLocaleString()} · {f.platform}
+                    {f.screen && ` · ${f.screen}`}
+                    {f.email && (
+                      <>
+                        {" · "}
+                        <a href={`mailto:${f.email}`}>{f.email}</a>
+                      </>
+                    )}
+                  </span>
+                </td>
+                <td className="feedback-actions">
+                  <button className="ghost" onClick={() => post({ id: f.id, done: !f.done })}>
+                    {f.done ? "Reopen" : "✓ Done"}
+                  </button>{" "}
+                  <button className="text-btn danger" onClick={() => confirm("Delete this feedback for good?") && post({ id: f.id, remove: true })}>
+                    Delete
+                  </button>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {data && data.total > data.open && (
+        <button className="text-btn" onClick={() => setShowDone(!showDone)}>
+          {showDone ? "Hide done" : `Show ${data.total - data.open} done`}
+        </button>
+      )}
     </section>
   );
 }
