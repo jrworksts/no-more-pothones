@@ -754,3 +754,28 @@ button { -webkit-tap-highlight-color: transparent; }
 .legend em { white-space: nowrap; }
 @media (max-width: 1640px) { .legend .legend-sep, .legend .legend-sep ~ span { display: none; } }
 @media (max-width: 1460px) { .legend { display: none; } }
+
+/* ---------- Visitor feedback ---------- */
+.feedback-tab { position: absolute; left: 14px; top: 80px; z-index: 4; display: flex; align-items: center; gap: 6px; padding: 9px 13px; border-radius: 999px; font-size: 13px; font-weight: 700; cursor: pointer; }
+@media (max-width: 760px) { .feedback-tab { left: 10px; top: 66px; } }
+.feedback-tab:hover { color: var(--orange); }
+.payoff.feedback { background: #151d31; max-height: calc(100dvh - 32px); overflow-y: auto; outline: none; }
+.feedback form { display: flex; flex-direction: column; gap: 12px; }
+.feedback h2 { margin: 0; font-size: 32px; }
+.feedback input, .feedback textarea { font-size: 16px; }
+.feedback .cta { justify-content: center; }
+.feedback .cta:disabled { opacity: .5; }
+.feedback-kinds { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.feedback-kinds button { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 4px; border: 1.5px solid var(--line); border-radius: 10px; background: rgba(255,245,223,.06); font-size: 13px; font-weight: 700; cursor: pointer; transition: transform .18s cubic-bezier(.3,1.7,.5,1); }
+.feedback-kinds button span { font-size: 30px; line-height: 1.1; }
+.feedback-kinds button.on { border-color: var(--orange); background: rgba(255,120,0,.18); transform: translateY(-3px); }
+.feedback-kinds button:active { transform: scale(.93); }
+.feedback-trap { position: absolute !important; left: -9999px; width: 1px !important; height: 1px; opacity: 0; }
+.feedback-done { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
+.feedback-done p { margin: 0 0 6px; }
+.feedback-burst { font-size: 84px; line-height: 1.1; animation: streakPop .7s cubic-bezier(.2,1.6,.4,1) both; }
+@media (max-width: 420px) { .feedback-kinds { grid-template-columns: repeat(2, 1fr); } }
+@media (prefers-reduced-motion: reduce) { .feedback-burst { animation: none; } }
+.prize-claims h2 .pill { font-size: 12px; background: var(--orange); color: #1a0d00; padding: 2px 8px; border-radius: 999px; vertical-align: middle; }
+.feedback-text { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.feedback-actions { white-space: nowrap; text-align: right; }

@@ -185,3 +185,13 @@ export function distanceMeters(aLat: number, aLng: number, bLat: number, bLng: n
 /** The city's official page for reporting potholes (phone, web and MyCC311 app). */
 export const CITY_311_URL =
   "https://corpuschristitx.gov/department-directory/public-works/services/potholes-and-pavement-repair";
+
+/* ---------- Visitor feedback ---------- */
+export const FEEDBACK_KINDS = [
+  { id: "love", emoji: "🔥", label: "Love it", ask: "What's the best part? (optional)" },
+  { id: "idea", emoji: "💡", label: "Got an idea", ask: "What should we add or change?" },
+  { id: "confused", emoji: "🤔", label: "I'm lost", ask: "What were you trying to do?" },
+  { id: "broken", emoji: "🛠️", label: "It's broken", ask: "What happened, and what did you tap?" },
+] as const;
+export type FeedbackKind = (typeof FEEDBACK_KINDS)[number]["id"];
+export const FEEDBACK_MAX = 1000;

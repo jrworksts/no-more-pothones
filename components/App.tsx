@@ -78,6 +78,7 @@ import type { MapMode } from "./CityMap";
 
 import MapGuard from "./MapGuard";
 import Leaderboard from "./Leaderboard";
+import Feedback from "./Feedback";
 import { TOP, type Leaderboard as LeaderData } from "@/lib/leaderboard";
 const CityMap = dynamic(() => import("./CityMap"), { ssr: false, loading: () => <div className="map" /> });
 const HAS_GOOGLE_3D = Boolean(process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY);
@@ -139,6 +140,8 @@ export default function App() {
   useEffect(() => onInstallChange(() => bumpInstall((n) => n + 1)), []);
   const [payoff, setPayoff] = useState<Payoff | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null); // the screen it was opened from
+  const closeFeedback = useCallback(() => setFeedback(null), []);
   const [spot, setSpot] = useState<Spot | null>(null);
   const [explainer, setExplainer] = useState(false);
   const [scanAsk, setScanAsk] = useState<{ find: boolean } | null>(null);
@@ -1064,6 +1067,13 @@ export default function App() {
         </div>
       )}
 
+      {!intro && !walkthrough && !reporting && !selectedId && tab === "map" && (
+        <button className="glass feedback-tab" onClick={() => setFeedback("Map")}>
+          <span aria-hidden>💬</span> Feedback
+        </button>
+      )}
+      {feedback && <Feedback screen={feedback} onClose={closeFeedback} />}
+
       {HAS_GOOGLE_3D && !intro && (
         <button className="glass view-toggle" onClick={() => setMode(mode === "photoreal" ? "map" : "photoreal")}>
           {mode === "photoreal" ? "Street map" : "3D city"}
@@ -1144,6 +1154,7 @@ export default function App() {
           onSeen={() => updatePlayer((pl) => markSeen(pl, potholes))}
           onReport={startReport}
           onFind={() => setSearchOpen(true)}
+          onFeedback={() => setFeedback("My Corpus")}
           onOpen={open}
           onJoin={(name) => {
             updatePlayer((p) => ({ ...p, neighborhood: name }));
@@ -2110,6 +2121,7 @@ function Drawer({
   onSeen,
   onReport,
   onFind,
+  onFeedback,
   onOpen,
   onJoin,
 }: {
@@ -2123,6 +2135,7 @@ function Drawer({
   onSeen: () => void;
   onReport: () => void;
   onFind: () => void;
+  onFeedback: () => void;
   tab: Tab;
   onTab: (t: Tab) => void;
   say: (msg: string) => void;
@@ -2187,6 +2200,7 @@ function Drawer({
           onSeen={onSeen}
           onOpen={onOpen}
           onFind={onFind}
+          onFeedback={onFeedback}
           onLeaders={() => onTab("leaders")}
         />
       )}
@@ -2314,8 +2328,10 @@ function Mine({
   onSeen,
   onOpen,
   onFind,
+  onFeedback,
   onLeaders,
 }: {
+  onFeedback: () => void;
   onLeaders: () => void;
   player: Player;
   potholes: PotholeSummary[];
@@ -2409,6 +2425,9 @@ function Mine({
           })}
         </ol>
       )}
+      <button className="chip-btn see-leaders" onClick={onFeedback}>
+        💬 Tell us how to make the game better
+      </button>
       <p className="muted small">Saved on this device. No account needed.</p>
     </>
   );
