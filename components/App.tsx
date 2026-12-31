@@ -77,6 +77,7 @@ import { BLOCK_META, BlockColor, blockId, buildBlocks, greenShare } from "@/lib/
 import type { MapMode } from "./CityMap";
 
 import MapGuard from "./MapGuard";
+import InstallGuide from "./InstallGuide";
 import Leaderboard from "./Leaderboard";
 import Feedback from "./Feedback";
 import { TOP, type Leaderboard as LeaderData } from "@/lib/leaderboard";
@@ -341,9 +342,35 @@ export default function App() {
     }
   };
 
+  /* "Add to home screen": the phone's own install prompt when there is one, else a picture guide. */
+  const [guide, setGuide] = useState(false);
+  const closeGuide = useCallback(() => setGuide(false), []);
+  const startInstall = async () => {
+    if (!canPromptInstall()) {
+      track("install_guide");
+      return setGuide(true);
+    }
+    if (await promptInstall()) {
+      setGuide(false);
+      grantInstall();
+    }
+  };
+
   // Opening the installed app for the first time pays out the bonus mission.
   useEffect(() => {
     if (!loaded) return;
+    // Sent here from Facebook, Instagram etc. to finish installing in the real browser.
+    const params = new URLSearchParams(window.location.search);
+    const resume = params.get("install") === "1";
+    if (resume) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("install");
+      window.history.replaceState(null, "", url);
+      if (isPhone() && !isInstalled()) {
+        setIntro(false);
+        setGuide(true);
+      }
+    }
     // Bring progress over from Safari (installed iPhone apps get their own storage).
     const carry = new URLSearchParams(window.location.search).get("carry");
     if (carry) {
@@ -356,6 +383,7 @@ export default function App() {
         if (j.p && typeof j.p.xp === "number" && j.p.xp >= player.xp) {
           savePlayer({ ...newPlayer(), ...j.p });
           setPlayer(loadPlayer());
+          if (resume && j.p.linkKey) setTimeout(() => linkScore(j.p.linkKey), 2500);
           if (j.e) localStorage.setItem("nmp_explained", "1");
           if (Array.isArray(j.v)) localStorage.setItem("nmp_votes", JSON.stringify(j.v));
         }
@@ -635,10 +663,7 @@ export default function App() {
     setAccepted(key);
     sfx("coin");
     buzz(25);
-    if (key === "install") {
-      if (canPromptInstall() && (await promptInstall())) grantInstall();
-      return;
-    }
+    if (key === "install") return startInstall();
     const open_ = potholes.filter((x) => x.status !== "repaired" && !isFixCheck(x));
     const pool = key === "check" ? open_.filter((x) => needsVerification(x) && !isFixCheck(x) && !player.checked.includes(x.id)) : open_;
     const from = spot;
@@ -911,15 +936,17 @@ export default function App() {
   // Ones this player already marked fixed count as done on their own card, while neighbors confirm.
   const fixLeft = offList.filter((p) => isFixCheck(p) && !player.fixMarked?.includes(p.id));
   const showFix = loaded && fixLeft.length > 0 && !skipped("fix");
+  const packProgress = () => {
+    const data = JSON.stringify({ p: player, e: localStorage.getItem("nmp_explained") === "1", v: votedIds });
+    return btoa(String.fromCharCode(...new TextEncoder().encode(data))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  };
   // iPhone apps on the home screen start with empty storage: put progress in the URL they'll save.
   const carryKey = (showInstall || nextStarter(player)?.key === "install") && platform() === "ios" ? `${player.xp}|${player.badges.length}|${followKey}|${player.linkKey ?? ""}` : "";
   useEffect(() => {
     if (!carryKey) return;
     try {
-      const data = JSON.stringify({ p: player, e: localStorage.getItem("nmp_explained") === "1", v: votedIds });
-      const b64 = btoa(String.fromCharCode(...new TextEncoder().encode(data))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
       const url = new URL(window.location.href);
-      url.searchParams.set("carry", b64);
+      url.searchParams.set("carry", packProgress());
       window.history.replaceState(null, "", url);
     } catch {}
     return () => {
@@ -1072,6 +1099,7 @@ export default function App() {
           <span aria-hidden>💬</span> Feedback
         </button>
       )}
+      {guide && <InstallGuide pack={packProgress} onInstall={startInstall} onClose={closeGuide} />}
       {feedback && <Feedback screen={feedback} onClose={closeFeedback} />}
 
       {HAS_GOOGLE_3D && !intro && (
@@ -1085,17 +1113,13 @@ export default function App() {
           player={player}
           compact={!!mission && accepted === mission.key && mission.key !== "install"}
           onSkip={skipMission}
-          onInstall={async () => {
-            if (await promptInstall()) grantInstall();
-          }}
+          onInstall={startInstall}
         />
       )}
 
       {!reporting && !selectedId && tab === "map" && showInstall && (
         <InstallCard
-          onInstall={async () => {
-            if (await promptInstall()) grantInstall();
-          }}
+          onInstall={startInstall}
           onSkip={() => skip("install")}
         />
       )}
@@ -1837,50 +1861,19 @@ function Steps({ steps }: { steps: React.ReactNode[] }) {
 }
 
 function InstallCard({ onInstall, onSkip }: { onInstall: () => void; onSkip: () => void }) {
-  const oneTap = canPromptInstall();
   return (
-    <BonusShell xp={XP.install} eyebrow="Unlock the app" title="Put Potholes on your home screen">
-      {oneTap ? (
-        <p className="quest-note">One tap and it lives next to your other apps. Installed players get pinged when their potholes get fixed.</p>
-      ) : (
-        <Steps steps={installSteps()} />
-      )}
+    <BonusShell xp={XP.install} eyebrow="Unlock the app" title="Add Potholes to your home screen">
+      <p className="quest-note">It lives next to your other apps, and you can get pinged when your potholes get fixed.</p>
       <div className="row quest-row">
-        {oneTap ? (
-          <button className="cta small quest-go" onClick={onInstall}>
-            📲 Install app
-          </button>
-        ) : (
-          <span className="muted small">🔔 Unlocks fix alerts</span>
-        )}
+        <button className="cta small quest-go" onClick={onInstall}>
+          📲 Add to home screen
+        </button>
         <button className="text-btn" onClick={onSkip}>
           Maybe later
         </button>
       </div>
     </BonusShell>
   );
-}
-
-function installSteps(): React.ReactNode[] {
-  return platform() === "ios"
-              ? [
-                  <>
-                    Tap the <b>Share</b> button <span className="ios-share" aria-hidden>⬆︎</span>
-                  </>,
-                  <>
-                    Scroll down and tap <b>Add to Home Screen</b>
-                  </>,
-                  <>Open it from your home screen to collect <b>+{XP.install} XP</b></>,
-                ]
-              : [
-                  <>
-                    Tap the <b>⋮</b> menu in your browser
-                  </>,
-                  <>
-                    Tap <b>Install app</b> or <b>Add to Home screen</b>
-                  </>,
-                  <>Open it from your home screen to collect <b>+{XP.install} XP</b></>,
-                ];
 }
 
 function AlertsCard({ onOn, onSkip }: { onOn: () => void; onSkip: () => void }) {
@@ -1933,7 +1926,6 @@ function StarterCard({
   const i = STARTER.findIndex((m) => m.key === cur.key);
   const last = i === STARTER.length - 1;
   const install = cur.key === "install";
-  const oneTap = install && canPromptInstall();
   return (
     <div key={cur.key} className={`mission-card starter-card quest glass clip ${compact ? "compact" : ""}`}>
       <div className="quest-top">
@@ -1950,18 +1942,14 @@ function StarterCard({
       <span className="quest-eyebrow">{last ? "Your final mission" : `Your ${ORDINAL[i]} mission`}</span>
       <h3 className="quest-title display">{cur.title}</h3>
       {install ? (
-        oneTap ? (
-          <p className="quest-note">One tap and Potholes lives on your home screen. Installed players get pinged when their potholes get fixed.</p>
-        ) : (
-          <Steps steps={installSteps()} />
-        )
+        <p className="quest-note">It lives next to your other apps, and you can get pinged when your potholes get fixed.</p>
       ) : (
         <Steps steps={cur.steps} />
       )}
       <div className="row quest-row">
-        {oneTap ? (
+        {install ? (
           <button className="cta small quest-go" onClick={onInstall}>
-            📲 Install app
+            📲 Add to home screen
           </button>
         ) : last && !(player.skipped || []).length ? (
           <small className="muted">

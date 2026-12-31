@@ -59,9 +59,9 @@ const ALL_STARTERS: Starter[] = [
     xp: XP.verify,
   },
   {
-    // Phones only. The card shows iPhone or Android steps.
+    // Phones only. The card's button opens the phone's install prompt or a picture guide.
     key: "install",
-    title: "Download the app",
+    title: "Add Potholes to your home screen",
     steps: [],
     xp: XP.install,
   },
@@ -72,7 +72,7 @@ const ALL_STARTERS: Starter[] = [
     xp: XP.report,
   },
 ];
-/** The starter missions for this device (computers skip "Download the app"). */
+/** The starter missions for this device (computers skip the home screen one). */
 export let STARTER: Starter[] = ALL_STARTERS.filter((m) => m.key !== "install");
 export function setStarterDevice(phone: boolean) {
   STARTER = phone ? ALL_STARTERS : ALL_STARTERS.filter((m) => m.key !== "install");
