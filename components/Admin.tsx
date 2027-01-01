@@ -51,12 +51,18 @@ export default function Admin() {
   const login = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
+    const t = input.trim();
     try {
-      await api("/api/admin", { headers: { authorization: `Bearer ${input}` } });
-      sessionStorage.setItem(KEY, input);
-      setToken(input);
-    } catch {
-      setError("That token didn't work. It must match ADMIN_TOKEN in the server settings.");
+      await api("/api/admin", { headers: { authorization: `Bearer ${t}` } });
+      sessionStorage.setItem(KEY, t);
+      setToken(t);
+    } catch (err) {
+      const e = err as Error & { status?: number };
+      setError(
+        e.status === 401
+          ? "That token didn't work. It must match ADMIN_TOKEN in the server settings. If you just changed it there, the site needs a new deploy to pick it up."
+          : `Couldn't sign in: ${e.message}`,
+      );
     }
   };
 
