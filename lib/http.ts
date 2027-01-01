@@ -66,10 +66,21 @@ export const parseId = (s: string) => {
 export const clean = (v: FormDataEntryValue | null, max: number) =>
   typeof v === "string" ? v.replace(/[\u0000-\u001f]/g, " ").trim().slice(0, max) : "";
 
+/** The saved token without the stray spaces or line break that pasting into a settings page can leave. */
+const adminToken = () => (process.env.ADMIN_TOKEN || "").trim();
+
+/** Why nobody can sign in to /admin, or "" when the token is set up properly. */
+export function adminProblem() {
+  const n = adminToken().length;
+  if (!n) return "ADMIN_TOKEN isn't set on the server, so admin is turned off.";
+  if (n < 12) return "ADMIN_TOKEN on the server is shorter than 12 characters, so admin is turned off. Set a longer one.";
+  return "";
+}
+
 /** True when the request carries the ADMIN_TOKEN bearer token. */
 export function isAdmin(req: Request) {
-  const token = process.env.ADMIN_TOKEN;
-  const got = (req.headers.get("authorization") || "").replace(/^Bearer /, "");
-  if (!token || token.length < 12 || got.length !== token.length) return false;
-  return timingSafeEqual(Buffer.from(got), Buffer.from(token));
+  if (adminProblem()) return false;
+  const token = Buffer.from(adminToken());
+  const got = Buffer.from((req.headers.get("authorization") || "").replace(/^Bearer /, "").trim());
+  return got.length === token.length && timingSafeEqual(got, token);
 }
