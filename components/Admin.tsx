@@ -209,6 +209,25 @@ function AdminCard({ p, token, onChanged }: { p: PotholeSummary; token: string; 
     }
   };
 
+  const [deleting, setDeleting] = useState(false);
+  const remove = async () => {
+    setBusy(true);
+    setMsg("");
+    try {
+      await api("/api/admin/photos", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ potholeId: p.id, deletePothole: true }),
+      });
+      onChanged();
+    } catch (e) {
+      setMsg((e as Error).message);
+      setDeleting(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const link = typeof window !== "undefined" ? `${window.location.origin}/?p=${p.id}` : "";
   const copy311 = async () => {
     const text = [
@@ -300,6 +319,25 @@ function AdminCard({ p, token, onChanged }: { p: PotholeSummary; token: string; 
           )}
           {msg && <span className="muted small">{msg}</span>}
         </div>
+        {p.source !== "city" && (
+          <div className="controls" style={{ marginTop: 8 }}>
+            {deleting ? (
+              <>
+                <span className="small">Delete #{p.id} and its photos, votes and checks? This can&apos;t be undone.</span>
+                <button className="text-btn danger" disabled={busy} onClick={remove}>
+                  Yes, delete #{p.id}
+                </button>
+                <button className="ghost" disabled={busy} onClick={() => setDeleting(false)}>
+                  Keep it
+                </button>
+              </>
+            ) : (
+              <button className="text-btn danger" disabled={busy} onClick={() => setDeleting(true)}>
+                Delete report
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
