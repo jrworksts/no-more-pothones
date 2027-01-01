@@ -2,15 +2,23 @@ import "server-only";
 import { promises as fs } from "fs";
 import path from "path";
 import { Pool } from "pg";
+import { PRIZE_TERMS } from "./prizeTerms";
 
 /* ------------------------------------------------------------------
- * Launch prize: a gift card for the first PRIZE_LIMIT players who
- * finish the starter missions. One claim per email and per device.
+ * Launch prize: a gift code, emailed on the spot, for the first
+ * PRIZE_LIMIT players who finish the starter missions. One claim per
+ * email and per device. Claims with an empty code are from before the
+ * switch: those players were promised a $10 gift card.
  * ------------------------------------------------------------------ */
 
 export const PRIZE = {
   limit: Number(process.env.PRIZE_LIMIT) || 50,
-  name: process.env.PRIZE_NAME || "$10 gift card to The Exchange",
+  name: "$10 Gift Code to The Exchange",
+  terms: PRIZE_TERMS,
+  address: "224 N Mesquite St, Corpus Christi, TX 78401",
+  url: "https://www.theexchangecc.com",
+  /** Server only until a player has won: never put it in a public response. */
+  code: process.env.PRIZE_CODE || "NOPOTHOLES",
   open: process.env.PRIZE !== "off",
 };
 
@@ -20,6 +28,8 @@ export interface Claim {
   name: string;
   device: string;
   ip: string;
+  /** The code this player won. Empty on claims made when the prize was a gift card. */
+  code: string;
   sent: boolean;
   createdAt: string;
 }
@@ -31,6 +41,7 @@ interface PrizeDb {
   byDevice(device: string): Promise<Claim | null>;
   claim(c: Omit<Claim, "id" | "sent" | "createdAt">, limit: number, perIp: number): Promise<ClaimResult>;
   list(): Promise<Claim[]>;
+  get(id: number): Promise<Claim | null>;
   setSent(id: number, sent: boolean): Promise<void>;
   remove(id: number): Promise<void>;
 }
@@ -51,7 +62,8 @@ class PgPrize implements PrizeDb {
         ip text not null default '',
         sent boolean not null default false,
         created_at timestamptz not null default now()
-      );`);
+      );
+      alter table prize_claims add column if not exists code text not null default '';`);
   }
   private async q(sql: string, args: unknown[] = []) {
     await this.ready;
@@ -82,7 +94,7 @@ class PgPrize implements PrizeDb {
       if (n >= limit) return fail("gone");
       const [{ m }] = await q("select count(*)::int as m from prize_claims where ip = $1", [c.ip]);
       if (c.ip && m >= perIp) return fail("ip");
-      const [r] = await q("insert into prize_claims (email, name, device, ip) values ($1,$2,$3,$4) returning *", [c.email, c.name, c.device, c.ip]);
+      const [r] = await q("insert into prize_claims (email, name, device, ip, code) values ($1,$2,$3,$4,$5) returning *", [c.email, c.name, c.device, c.ip, c.code]);
       await client.query("commit");
       return { ok: true, claim: row(r), place: n + 1 };
     } catch (e) {
@@ -94,6 +106,10 @@ class PgPrize implements PrizeDb {
   }
   async list() {
     return (await this.q("select * from prize_claims order by id")).map(row);
+  }
+  async get(id: number) {
+    const [r] = await this.q("select * from prize_claims where id = $1", [id]);
+    return r ? row(r) : null;
   }
   async setSent(id: number, sent: boolean) {
     await this.q("update prize_claims set sent = $2 where id = $1", [id, sent]);
@@ -110,6 +126,7 @@ function row(r: Record<string, unknown>): Claim {
     name: (r.name as string) || "",
     device: r.device as string,
     ip: (r.ip as string) || "",
+    code: (r.code as string) || "",
     sent: Boolean(r.sent),
     createdAt: new Date(r.created_at as string).toISOString(),
   };
@@ -155,6 +172,9 @@ class JsonPrize implements PrizeDb {
   }
   async list() {
     return this.load();
+  }
+  async get(id: number) {
+    return (await this.load()).find((c) => c.id === id) ?? null;
   }
   setSent(id: number, sent: boolean) {
     return this.write((list) => {

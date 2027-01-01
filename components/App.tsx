@@ -17,6 +17,7 @@ import {
   needsVerification,
   distanceMeters,
 } from "@/lib/types";
+import { PRIZE_TERMS } from "@/lib/prizeTerms";
 import { api, daysSince, Place, rememberSource, shrinkPhoto, streetAt, track } from "@/lib/client";
 import { byPriority, inLine, priorityRanks } from "@/lib/priority";
 import { Suggestion, suggestPlaces } from "@/lib/places";
@@ -1643,6 +1644,8 @@ interface PrizeInfo {
   left: number;
   open: boolean;
   claimed: boolean;
+  /** Only filled in for a player who already won it. */
+  code: string;
 }
 
 let prizeCache: Promise<PrizeInfo | null> | null = null;
@@ -1661,7 +1664,27 @@ function PrizeLeft({ prefix = "" }: { prefix?: string }) {
   return (
     <span className="prize-left">
       🎁 {prefix}
-      <b>{info.left}</b> of {info.limit} gift cards left
+      <b>{info.left}</b> of {info.limit} gift codes left
+    </span>
+  );
+}
+
+/** Small "Terms apply" link that opens the terms right where it sits. */
+function PrizeTerms() {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="prize-terms">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen(!open);
+        }}
+      >
+        Terms apply
+      </button>
+      {open && <span className="prize-terms-text">Good for {PRIZE_TERMS} to The Exchange, 224 N Mesquite St. First 50 players to finish the starter missions. One per player, two per household.</span>}
     </span>
   );
 }
@@ -1673,7 +1696,7 @@ function PrizeClaim({ compact = false }: { compact?: boolean }) {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const [won, setWon] = useState<number | null>(null);
+  const [won, setWon] = useState<{ place: number; code: string } | null>(null);
   useEffect(() => {
     loadPrize(true).then(setInfo);
   }, []);
@@ -1682,22 +1705,34 @@ function PrizeClaim({ compact = false }: { compact?: boolean }) {
     return (
       <div className="prize-card won">
         <span className="prize-emoji">🎉</span>
-        <b>You're #{won} of {info.limit}!</b>
-        <small>Your {info.name} is on its way to {email}.</small>
+        <b>You're #{won.place} of {info.limit}!</b>
+        <small>Here's your {info.name}. We're emailing it to {email} too.</small>
+        <span className="prize-code">{won.code}</span>
+        <PrizeTerms />
       </div>
     );
   if (info.claimed)
     return compact ? null : (
       <div className="prize-card won">
         <span className="prize-emoji">🎁</span>
-        <b>Gift card claimed</b>
-        <small>Your {info.name} is on its way to your email.</small>
+        {info.code ? (
+          <>
+            <b>Your {info.name}</b>
+            <span className="prize-code">{info.code}</span>
+            <PrizeTerms />
+          </>
+        ) : (
+          <>
+            <b>Prize claimed</b>
+            <small>We have your claim and will email you about your prize.</small>
+          </>
+        )}
       </div>
     );
   if (info.left <= 0)
     return compact ? null : (
       <div className="prize-card">
-        <b>All {info.limit} gift cards are claimed</b>
+        <b>All {info.limit} gift codes are claimed</b>
         <small>Thanks for being one of the first. More prizes are coming.</small>
       </div>
     );
@@ -1706,12 +1741,12 @@ function PrizeClaim({ compact = false }: { compact?: boolean }) {
     setBusy(true);
     setErr("");
     try {
-      const r = await api<{ place: number; left: number }>("/api/prize", {
+      const r = await api<{ place: number; left: number; code: string }>("/api/prize", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ email, name }),
       });
-      setWon(r.place);
+      setWon({ place: r.place, code: r.code });
       track("prize_claim");
       buzz([30, 40, 60]);
       prizeCache = null;
@@ -1727,13 +1762,13 @@ function PrizeClaim({ compact = false }: { compact?: boolean }) {
       <span className="prize-emoji">🎁</span>
       <b>You won a {info.name}!</b>
       <small>
-        Only <b>{info.left}</b> of {info.limit} left. Tell us where to send it.
+        Only <b>{info.left}</b> of {info.limit} left. Tell us where to send it. <PrizeTerms />
       </small>
       <input type="text" placeholder="First name" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} autoComplete="given-name" />
       <input type="email" required placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" inputMode="email" />
       {err && <small className="prize-err">{err}</small>}
       <button className="cta small" disabled={busy || !email}>
-        {busy ? "Claiming..." : "Claim my gift card"}
+        {busy ? "Claiming..." : "Send my gift code"}
       </button>
     </form>
   );
@@ -1751,7 +1786,7 @@ function walkthrough(stats: Stats | null) {
     {
       kicker: "How you play",
       title: "Report a hole. Get points and prizes.",
-      body: "If you report a pothole, you get points and prizes. The first 50 players to finish the starter missions get a $10 gift card to The Exchange. The potholes that get voted on the most are the ones that get fixed first.",
+      body: "If you report a pothole, you get points and prizes. The first 50 players to finish the starter missions get a $10 Gift Code to The Exchange. The potholes that get voted on the most are the ones that get fixed first.",
       icon: "thumb",
     },
     {
@@ -1811,7 +1846,11 @@ function Explainer({ stats, onDone }: { stats: Stats | null; onDone: (find: bool
         </div>
         <h2 className="display">{c.title}</h2>
         <p>{c.body}</p>
-        {i === 1 && <PrizeLeft />}
+        {i === 1 && (
+          <div>
+            <PrizeLeft /> <PrizeTerms />
+          </div>
+        )}
         <div className="dots">
           {cards.map((_, k) => (
             <i key={k} className={k === i ? "on" : ""} />
@@ -1953,7 +1992,7 @@ function StarterCard({
           </button>
         ) : last && !(player.skipped || []).length ? (
           <small className="muted">
-            Finish it to earn the Founding Scout badge and a gift card. <PrizeLeft />
+            Finish it to earn the Founding Scout badge and a $10 Gift Code to The Exchange. <PrizeLeft /> <PrizeTerms />
           </small>
         ) : (
           <span />
