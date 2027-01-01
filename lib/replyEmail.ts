@@ -1,0 +1,41 @@
+import type { Feedback } from "./feedback";
+import type { ReplyBanner } from "./types";
+
+/* The email a player gets when the team answers their feedback.
+ * Tables and inline styles, because mail apps ignore most CSS.
+ * Banners are public/art/mail/reply-<banner>.jpg, 1120x480. */
+
+const LOOK: Record<ReplyBanner, { title: string; color: string }> = {
+  fixed: { title: "Bug squashed!", color: "#76F2B2" },
+  thanks: { title: "Thanks, scout!", color: "#FF7800" },
+};
+const TEAM = "The No More Potholes team";
+
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+
+export function replyEmail(f: Pick<Feedback, "message">, reply: { subject: string; message: string; banner: ReplyBanner }, site: string) {
+  const look = LOOK[reply.banner];
+  const paragraphs = reply.message.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+  const body = paragraphs.map((p) => `<p style="margin:0 0 16px;font-size:17px;line-height:1.55;color:#FFF5DF">${esc(p).replace(/\n/g, "<br>")}</p>`).join("\n");
+  const preview = (paragraphs.find((p) => p.length > 30) ?? reply.subject).replace(/\s+/g, " ").slice(0, 120);
+  const quote = f.message
+    ? `<tr><td style="padding:0 24px 24px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td bgcolor="#101727" style="padding:14px 16px;border-left:4px solid #CE8AFF;border-radius:6px;font-size:14px;line-height:1.5;color:#C9C5B8;word-break:break-word"><b style="color:#CE8AFF">You wrote:</b><br>${esc(f.message).replace(/\n/g, "<br>")}</td></tr></table></td></tr>`
+    : "";
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><meta name="supported-color-schemes" content="dark"></head>
+<body style="margin:0;padding:0;background:#101727">
+<div style="display:none;max-height:0;overflow:hidden">${esc(preview)}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#101727"><tr><td align="center" style="padding:20px 10px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#18213A" style="max-width:560px;font-family:Arial,Helvetica,sans-serif;color:#FFF5DF;border:1px solid #2F3950;border-radius:12px;overflow:hidden">
+<tr><td style="padding:0"><img src="${site}/art/mail/reply-${reply.banner}.jpg" width="560" alt="${look.title}" style="display:block;width:100%;height:auto;border:0;color:${look.color};font-size:30px;font-weight:bold;font-style:italic;text-transform:uppercase"></td></tr>
+<tr><td style="padding:26px 24px 8px">
+${body}
+<p style="margin:0 0 20px;font-size:17px;line-height:1.55;font-weight:bold;color:${look.color}">${TEAM}</p>
+</td></tr>
+${quote}
+<tr><td align="center" style="padding:0 24px 26px"><a href="${esc(site)}" style="display:inline-block;padding:14px 24px;background:#FF7800;color:#1A0D00;font-size:16px;font-weight:bold;text-decoration:none;border-radius:6px">Open the map</a></td></tr>
+</table>
+<div style="font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.5;color:#A9A79F;padding:16px">You're getting this because you sent us feedback.<br>Making Corpus Christi the first pothole-free city in America.</div>
+</td></tr></table></body></html>`;
+  const text = `${paragraphs.join("\n\n")}\n\n${TEAM}\n${site}${f.message ? `\n\nYou wrote:\n${f.message.replace(/^/gm, "> ")}` : ""}`;
+  return { subject: reply.subject, html, text };
+}
