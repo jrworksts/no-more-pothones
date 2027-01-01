@@ -1741,7 +1741,6 @@ function PrizeClaim({ compact = false }: { compact?: boolean }) {
     <form className="prize-card claim" onSubmit={submit} onClick={(e) => e.stopPropagation()}>
       <span className="prize-emoji">🎁</span>
       <b>You won a {info.name}!</b>
-      <small>Good for {PRIZE_TERMS}.</small>
       <small>
         Only <b>{info.left}</b> of {info.limit} left. Tell us where to send it.
       </small>
