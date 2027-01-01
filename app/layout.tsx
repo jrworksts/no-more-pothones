@@ -18,6 +18,7 @@ export const metadata: Metadata = {
   openGraph: { title: "No More Potholes · Corpus Christi", description, images: ["/art/og-skyline.jpg"] },
   twitter: { card: "summary_large_image", images: ["/art/og-skyline.jpg"] },
   appleWebApp: { capable: true, title: "Potholes", statusBarStyle: "black-translucent" },
+  verification: { google: "Owv22XpkfG-on3elnItORNUbdcozXWDrFznPgHSfYTw" }, // Google Search Console; keep it or access is lost
   icons: { apple: "/icons/apple-touch-icon.png" },
 };
 
