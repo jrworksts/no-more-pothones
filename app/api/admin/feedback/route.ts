@@ -2,7 +2,7 @@ import { bad, isAdmin, json } from "@/lib/http";
 import { feedbackDb } from "@/lib/feedback";
 import { SITE, sendPlain } from "@/lib/alerts";
 import { paidNotes, payBounty } from "@/lib/players";
-import { FIXED_REPLY, replyEmail } from "@/lib/replyEmail";
+import { fixedReply, replyEmail } from "@/lib/replyEmail";
 import { REPLY_BANNERS, REPLY_MAX } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -50,8 +50,8 @@ async function reply(id: number, r: { subject?: unknown; message?: unknown; bann
 async function fixed(id: number) {
   const f = await feedbackDb().get(id);
   if (!f) return bad("That note is gone.", 404);
-  if (f.email && !f.repliedAt) return reply(id, FIXED_REPLY);
-  await payBounty(id, f.device);
+  const first = await payBounty(id, f.device);
+  if (first && f.email && !f.repliedAt) return reply(id, fixedReply());
   await feedbackDb().setDone(id, true);
   return json({ ok: true });
 }

@@ -49,8 +49,8 @@ interface PlayersDb {
   props(): Promise<Prop[]>;
   addProp(p: Prop): Promise<void>;
   bounties(): Promise<Bounty[]>;
-  /** Once per note: paying the same note again does nothing. */
-  addBounty(feedbackId: number, device: string): Promise<void>;
+  /** Once per note: false when it was already paid. */
+  addBounty(feedbackId: number, device: string): Promise<boolean>;
 }
 
 const SCHEMA = `
@@ -150,7 +150,7 @@ class PgPlayers implements PlayersDb {
     return (await this.q("select * from player_bounties")).map((r) => ({ feedbackId: r.feedback_id as number, device: r.device as string, at: new Date(r.created_at as string).toISOString() }));
   }
   async addBounty(feedbackId: number, device: string) {
-    await this.q("insert into player_bounties (feedback_id, device) values ($1,$2) on conflict do nothing", [feedbackId, device]);
+    return (await this.q("insert into player_bounties (feedback_id, device) values ($1,$2) on conflict do nothing returning feedback_id", [feedbackId, device])).length > 0;
   }
 }
 
@@ -238,7 +238,9 @@ class JsonPlayers implements PlayersDb {
   addBounty(feedbackId: number, device: string) {
     return this.write((db) => {
       const list = (db.bounties ??= []);
-      if (!list.some((b) => b.feedbackId === feedbackId)) list.push({ feedbackId, device, at: new Date().toISOString() });
+      if (list.some((b) => b.feedbackId === feedbackId)) return false;
+      list.push({ feedbackId, device, at: new Date().toISOString() });
+      return true;
     });
   }
 }
@@ -305,7 +307,7 @@ export async function giveProps(device: string, to: string): Promise<string | nu
 
 /* ---------- Bug bounties ---------- */
 
-/** Pays the device a feedback note came from. Safe to call twice for the same note. */
+/** Pays the device a feedback note came from. True only the first time for each note. */
 export const payBounty = (feedbackId: number, device: string) => db().addBounty(feedbackId, device);
 
 /** Feedback notes that have been paid. */
