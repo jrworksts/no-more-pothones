@@ -2,7 +2,7 @@ import "server-only";
 import { promises as fs } from "fs";
 import path from "path";
 import { Pool } from "pg";
-import { PRIZE_TERMS } from "./prizeTerms";
+import { PRIZE_ADDRESS, PRIZE_TERMS, PRIZE_URL } from "./prizeTerms";
 
 /* ------------------------------------------------------------------
  * Launch prize: a gift code, emailed on the spot, for the first
@@ -15,8 +15,8 @@ export const PRIZE = {
   limit: Number(process.env.PRIZE_LIMIT) || 50,
   name: "$10 Gift Code to The Exchange",
   terms: PRIZE_TERMS,
-  address: "224 N Mesquite St, Corpus Christi, TX 78401",
-  url: "https://www.theexchangecc.com",
+  address: PRIZE_ADDRESS,
+  url: PRIZE_URL,
   /** Server only until a player has won: never put it in a public response. */
   code: process.env.PRIZE_CODE || "NOPOTHOLES",
   open: process.env.PRIZE !== "off",
