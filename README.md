@@ -70,6 +70,10 @@ node scripts/import-csv.mjs potholes.csv https://YOUR-SITE
 | GET | `/api/bounty` | Bug bounties this device's player has earned |
 | PATCH | `/api/potholes/:id` | Admin: `status`, `ticketStatus` (`not_filed\|filed\|closed`), `ticketNumber`, `funded`, `proSeverity` |
 
+## Fixing a bug a player reported
+
+Add a line to `SHIPPED_FIXES` in `lib/shippedFixes.ts` in the same pull request as the fix: the note's number, a few words from the note, and what was fixed in plain words. About three minutes after the deploy goes live, the player gets the bug bounty and the "Bug squashed!" email. The pull request should show that wording, because nobody presses anything after the merge.
+
 ## Stack
 
 Next.js 15 (App Router) · MapLibre GL · deck.gl (pins + Google 3D Tiles) · Postgres · OpenStreetMap Nominatim for address search.

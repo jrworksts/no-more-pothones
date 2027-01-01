@@ -836,7 +836,8 @@ function FeedbackInbox({ token }: { token: string }) {
                 <td>
                   <b>
                     {k?.emoji} {k?.label}
-                  </b>
+                  </b>{" "}
+                  <span className="muted small">Note #{f.id}</span>
                   <div className="feedback-text">{f.message || <span className="muted">No message</span>}</div>
                   <span className="muted small">
                     {new Date(f.createdAt).toLocaleString()} · {f.platform}

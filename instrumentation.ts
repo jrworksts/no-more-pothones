@@ -1,4 +1,4 @@
-/** Runs once when the server starts: city work-order sync and email alerts for followed potholes. */
+/** Runs once when the server starts: city work-order sync email alerts for followed potholes, and thank-yous for fixed bugs. */
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   if (process.env.CITY_SYNC !== "off") {
@@ -24,6 +24,11 @@ export async function register() {
     const run = () => checkBacklog().catch((e) => console.error("[photo-check]", e));
     setTimeout(run, 45_000);
     setInterval(run, 15 * 60_000);
+  }
+  if (process.env.DATABASE_URL) {
+    const { announceFixes } = await import("./lib/shippedFixes");
+    // Wait until this version has taken over from the old one, so the fix is really live.
+    setTimeout(() => announceFixes(), (Number(process.env.FIXES_DELAY_SECONDS) || 180) * 1000);
   }
   if (process.env.ALERTS !== "off") {
     const { runAlerts } = await import("./lib/alerts");

@@ -12,16 +12,16 @@ const LOOK: Record<ReplyBanner, { title: string; color: string }> = {
 };
 const TEAM = "The No More Potholes team";
 
-/** Ready-made answer behind the "Bug fixed" button in /admin. */
-export const FIXED_REPLY = {
+/** Ready-made answer for a fixed bug: the "Bug fixed" button in /admin, and fixes that go live (lib/shippedFixes.ts). */
+export const fixedReply = (fixed = "We tracked the problem down and fixed it.") => ({
   subject: "You found a bug, and we fixed it",
   message: `Hi,
 
-Thank you for telling us something wasn't working. We tracked the problem down and fixed it.
+Thank you for telling us something wasn't working. ${fixed}
 
 If you spot anything else, tap Feedback on the map. Every note goes straight to our team.`,
   banner: "fixed" as ReplyBanner,
-};
+});
 const BOUNTY = {
   title: `Bug bounty: +${XP.bounty} XP`,
   text: "You also earned the Bug Hunter badge. To collect, open the game on the same device and browser you wrote to us from.",
