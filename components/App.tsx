@@ -1669,26 +1669,6 @@ function PrizeLeft({ prefix = "" }: { prefix?: string }) {
   );
 }
 
-/** Small "Terms apply" link that opens the terms right where it sits. */
-function PrizeTerms() {
-  const [open, setOpen] = useState(false);
-  return (
-    <span className="prize-terms">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={(e) => {
-          e.stopPropagation();
-          setOpen(!open);
-        }}
-      >
-        Terms apply
-      </button>
-      {open && <span className="prize-terms-text">Good for {PRIZE_TERMS} to The Exchange, 224 N Mesquite St. First 50 players to finish the starter missions. One per player, two per household.</span>}
-    </span>
-  );
-}
-
 /** The prize claim: shown once all starter missions are done. */
 function PrizeClaim({ compact = false }: { compact?: boolean }) {
   const [info, setInfo] = useState<PrizeInfo | null>(null);
@@ -1708,7 +1688,7 @@ function PrizeClaim({ compact = false }: { compact?: boolean }) {
         <b>You're #{won.place} of {info.limit}!</b>
         <small>Here's your {info.name}. We're emailing it to {email} too.</small>
         <span className="prize-code">{won.code}</span>
-        <PrizeTerms />
+        <small>Good for {PRIZE_TERMS}.</small>
       </div>
     );
   if (info.claimed)
@@ -1719,7 +1699,7 @@ function PrizeClaim({ compact = false }: { compact?: boolean }) {
           <>
             <b>Your {info.name}</b>
             <span className="prize-code">{info.code}</span>
-            <PrizeTerms />
+            <small>Good for {PRIZE_TERMS}.</small>
           </>
         ) : (
           <>
@@ -1761,8 +1741,9 @@ function PrizeClaim({ compact = false }: { compact?: boolean }) {
     <form className="prize-card claim" onSubmit={submit} onClick={(e) => e.stopPropagation()}>
       <span className="prize-emoji">🎁</span>
       <b>You won a {info.name}!</b>
+      <small>Good for {PRIZE_TERMS}.</small>
       <small>
-        Only <b>{info.left}</b> of {info.limit} left. Tell us where to send it. <PrizeTerms />
+        Only <b>{info.left}</b> of {info.limit} left. Tell us where to send it.
       </small>
       <input type="text" placeholder="First name" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} autoComplete="given-name" />
       <input type="email" required placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" inputMode="email" />
@@ -1846,11 +1827,7 @@ function Explainer({ stats, onDone }: { stats: Stats | null; onDone: (find: bool
         </div>
         <h2 className="display">{c.title}</h2>
         <p>{c.body}</p>
-        {i === 1 && (
-          <div>
-            <PrizeLeft /> <PrizeTerms />
-          </div>
-        )}
+        {i === 1 && <PrizeLeft />}
         <div className="dots">
           {cards.map((_, k) => (
             <i key={k} className={k === i ? "on" : ""} />
@@ -1992,7 +1969,7 @@ function StarterCard({
           </button>
         ) : last && !(player.skipped || []).length ? (
           <small className="muted">
-            Finish it to earn the Founding Scout badge and a $10 Gift Code to The Exchange. <PrizeLeft /> <PrizeTerms />
+            Finish it to earn the Founding Scout badge and a $10 Gift Code to The Exchange. <PrizeLeft />
           </small>
         ) : (
           <span />
