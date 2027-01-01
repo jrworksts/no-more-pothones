@@ -78,6 +78,15 @@ export function setStarterDevice(phone: boolean) {
   STARTER = phone ? ALL_STARTERS : ALL_STARTERS.filter((m) => m.key !== "install");
 }
 export const FOUNDING_SCOUT = "founding-scout";
+export const BUG_HUNTER = "bug-hunter";
+/** Pays out bug bounties this device hasn't celebrated yet. Each is remembered as a badge, so it pays once. */
+export const newBounties = (p: Player, ids: number[]) => ids.filter((id) => !p.badges.includes(`bounty-${id}`));
+export function collectBounties(p: Player, ids: number[]): Player {
+  const fresh = newBounties(p, ids);
+  if (!fresh.length) return p;
+  const badges = [...new Set([...p.badges, BUG_HUNTER, ...fresh.map((id) => `bounty-${id}`)])];
+  return { ...p, xp: p.xp + XP.bounty * fresh.length, badges };
+}
 export const nextStarter = (p: Player) => STARTER.find((m) => !p.starter.includes(m.key) && !(p.skipped || []).includes(m.key)) ?? null;
 export function finishStarter(p: Player, key: StarterKey): Player {
   if (p.starter.includes(key)) return p;

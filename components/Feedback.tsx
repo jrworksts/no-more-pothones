@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, track } from "@/lib/client";
 import { buzz, sfx } from "@/lib/fx";
+import { XP } from "@/lib/xp";
 import { FEEDBACK_KINDS, FEEDBACK_MAX, FeedbackKind } from "@/lib/types";
 
 /** "Talk to us" pop-up: pick a face, say a little, done. */
@@ -63,6 +64,7 @@ export default function Feedback({ screen, onClose }: { screen: string; onClose:
               Got it. You rock.
             </h2>
             <p>You just helped make the game better for all of Corpus.</p>
+            {kind === "broken" && <p>If it&apos;s a bug, you&apos;ll get +{XP.bounty} XP here when it&apos;s fixed.</p>}
             <button className="cta" onClick={onClose} autoFocus>
               Back to the hunt
             </button>
@@ -98,6 +100,11 @@ export default function Feedback({ screen, onClose }: { screen: string; onClose:
             {picked && (
               <>
                 <textarea rows={3} maxLength={FEEDBACK_MAX} value={message} onChange={(e) => setMessage(e.target.value)} placeholder={picked.ask} aria-label={picked.ask} />
+                {kind === "broken" && (
+                  <p className="bounty-hint">
+                    🐛 Bug bounty: <b>+{XP.bounty} XP</b> and a Bug Hunter badge when we fix it.
+                  </p>
+                )}
                 <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email, if you want a reply (optional)" aria-label="Email, optional" autoComplete="email" maxLength={254} />
                 <input className="feedback-trap" type="text" value={website} onChange={(e) => setWebsite(e.target.value)} name="website" tabIndex={-1} autoComplete="off" aria-hidden="true" />
                 {err && (

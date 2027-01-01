@@ -17,6 +17,7 @@ import {
   TicketStatus,
 } from "@/lib/types";
 import { api, daysSince } from "@/lib/client";
+import { XP } from "@/lib/xp";
 
 type Tab = "to_file" | "waiting" | "fixed_unconfirmed" | "all";
 const TABS: { id: Tab; label: string; hint: string }[] = [
@@ -574,6 +575,7 @@ interface AdminPlayer {
   checks: number;
   photos: number;
   fixes: number;
+  bugs: number;
   votes: number;
   hidden: boolean;
 }
@@ -607,7 +609,7 @@ function Players({ token }: { token: string }) {
                   <>
                     <br />
                     <span className="muted small">
-                      {p.points.toLocaleString()} points · {p.reports} finds · {p.checks} checks · {p.photos} photos · {p.fixes} fixes · {p.votes} votes
+                      {p.points.toLocaleString()} points · {p.reports} finds · {p.checks} checks · {p.photos} photos · {p.fixes} fixes · {p.votes} votes · {p.bugs} bugs
                     </span>
                   </>
                 )}
@@ -699,6 +701,8 @@ interface FeedbackRow {
   done: boolean;
   repliedAt: string | null;
   reply: string;
+  /** The bug bounty for this note has been paid. */
+  bounty: boolean;
   createdAt: string;
 }
 
@@ -774,6 +778,11 @@ function ReplyForm({ f, token, onClose, onSent }: { f: FeedbackRow; token: strin
           ))}
         </select>
       </label>
+      {banner === "fixed" && (
+        <p className="small">
+          🐛 {f.bounty ? "They already have the bug bounty for this note." : `Sending this also gives them the bug bounty: +${XP.bounty} XP and the Bug Hunter badge.`}
+        </p>
+      )}
       <p className="muted small">Signed &quot;The No More Potholes team&quot;, with their note quoted below.</p>
       {error && <p className="error">{error}</p>}
       <div className="row">
@@ -839,6 +848,7 @@ function FeedbackInbox({ token }: { token: string }) {
                       </>
                     )}
                   </span>
+                  {f.bounty && <div className="small">🐛 Bug bounty paid: +{XP.bounty} XP</div>}
                   {f.repliedAt && (
                     <details className="small">
                       <summary>✉️ Replied {new Date(f.repliedAt).toLocaleString()}</summary>
@@ -858,6 +868,22 @@ function FeedbackInbox({ token }: { token: string }) {
                   )}
                 </td>
                 <td className="feedback-actions">
+                  {!f.bounty && replying !== f.id && (
+                    <>
+                      <button
+                        className="ghost"
+                        onClick={() =>
+                          confirm(
+                            f.email && !f.repliedAt
+                              ? `Give this player +${XP.bounty} XP and email ${f.email} that their bug is fixed?`
+                              : `Give this player +${XP.bounty} XP and the Bug Hunter badge? They'll see it in the game. No email goes out.`,
+                          ) && post({ id: f.id, fixed: true })
+                        }
+                      >
+                        🐛 Bug fixed
+                      </button>{" "}
+                    </>
+                  )}
                   {f.email && replying !== f.id && (
                     <>
                       <button className="ghost" onClick={() => setReplying(f.id)}>
