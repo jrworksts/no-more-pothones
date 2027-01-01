@@ -4,7 +4,7 @@ import { promises as fs } from "fs";
 import path from "path";
 import { Pool } from "pg";
 import { getStore } from "./store";
-import { LeaderRow, Leaderboard, Period, Score, TOP, autoName, nameKey, scorePlayers, weekOf } from "./leaderboard";
+import { Activity, LeaderRow, Leaderboard, Period, Score, TOP, autoName, nameKey, scorePlayers, weekOf } from "./leaderboard";
 
 /* ------------------------------------------------------------------
  * Player profiles for the leaderboard: a public name, the devices that
@@ -29,6 +29,12 @@ interface Prop {
   to: string;
   week: string;
 }
+/** A reward for one feedback note that turned out to be a real bug. */
+interface Bounty {
+  feedbackId: number;
+  device: string;
+  at: string;
+}
 interface PlayersDb {
   profiles(): Promise<Profile[]>;
   /** Linked device -> the player's main device. */
@@ -42,6 +48,9 @@ interface PlayersDb {
   link(device: string, owner: string): Promise<void>;
   props(): Promise<Prop[]>;
   addProp(p: Prop): Promise<void>;
+  bounties(): Promise<Bounty[]>;
+  /** Once per note: paying the same note again does nothing. */
+  addBounty(feedbackId: number, device: string): Promise<void>;
 }
 
 const SCHEMA = `
@@ -65,6 +74,11 @@ create table if not exists player_props (
   week date not null,
   created_at timestamptz not null default now(),
   primary key (from_device, to_player, week)
+);
+create table if not exists player_bounties (
+  feedback_id int primary key,
+  device text not null,
+  created_at timestamptz not null default now()
 );`;
 
 class PgPlayers implements PlayersDb {
@@ -132,12 +146,19 @@ class PgPlayers implements PlayersDb {
   async addProp(p: Prop) {
     await this.q("insert into player_props (from_device, to_player, week) values ($1,$2,$3) on conflict do nothing", [p.from, p.to, p.week]);
   }
+  async bounties() {
+    return (await this.q("select * from player_bounties")).map((r) => ({ feedbackId: r.feedback_id as number, device: r.device as string, at: new Date(r.created_at as string).toISOString() }));
+  }
+  async addBounty(feedbackId: number, device: string) {
+    await this.q("insert into player_bounties (feedback_id, device) values ($1,$2) on conflict do nothing", [feedbackId, device]);
+  }
 }
 
 interface JsonDb {
   players: Profile[];
   links: Record<string, string>;
   props: Prop[];
+  bounties?: Bounty[];
 }
 class JsonPlayers implements PlayersDb {
   private file = path.join(process.cwd(), "data", "players.json");
@@ -211,6 +232,15 @@ class JsonPlayers implements PlayersDb {
       if (!db.props.some((x) => x.from === p.from && x.to === p.to && x.week === p.week)) db.props.push(p);
     });
   }
+  async bounties() {
+    return (await this.load()).bounties ?? [];
+  }
+  addBounty(feedbackId: number, device: string) {
+    return this.write((db) => {
+      const list = (db.bounties ??= []);
+      if (!list.some((b) => b.feedbackId === feedbackId)) list.push({ feedbackId, device, at: new Date().toISOString() });
+    });
+  }
 }
 
 const g = globalThis as unknown as { __nmpPlayers?: PlayersDb };
@@ -222,7 +252,8 @@ const ownerOf = async (device: string) => (await db().links()).get(device) ?? de
 const strip = ({ last: _last, ...s }: Score) => s;
 
 export async function leaderboard(period: Period, device: string | null, limit = TOP): Promise<Leaderboard> {
-  const [rows, links, profiles, props] = await Promise.all([getStore().activity(), db().links(), db().profiles(), db().props()]);
+  const [acts, links, profiles, props, bounties] = await Promise.all([getStore().activity(), db().links(), db().profiles(), db().props(), db().bounties()]);
+  const rows: Activity[] = [...acts, ...bounties.map((b) => ({ kind: "bounty" as const, device: b.device, potholeId: b.feedbackId, addedBy: "", at: b.at }))];
   const owner = (d: string) => links.get(d) ?? d;
   const week = weekOf();
   const mine = device ? owner(device) : null;
@@ -250,7 +281,7 @@ export async function leaderboard(period: Period, device: string | null, limit =
   if (mine) {
     const i = ranked.findIndex((r) => r.me);
     const score = scores.get(mine);
-    const base = ranked[i] ?? row(mine, score ? strip(score) : { points: 0, reports: 0, checks: 0, photos: 0, fixes: 0, votes: 0 }, null);
+    const base = ranked[i] ?? row(mine, score ? strip(score) : { points: 0, reports: 0, checks: 0, photos: 0, fixes: 0, votes: 0, bugs: 0 }, null);
     // Not on the board yet: the next goal is the last player on it.
     const ahead = i > 0 ? ranked[i - 1] : i < 0 && !byDevice.get(mine)?.hidden ? ranked[ranked.length - 1] : undefined;
     me = { ...base, named: Boolean(byDevice.get(mine)?.name), warrior: warriors.has(mine), next: ahead ? { name: ahead.name, gap: ahead.points - base.points + 1 } : null };
@@ -270,6 +301,21 @@ export async function giveProps(device: string, to: string): Promise<string | nu
   if (player.me) return "You can't give yourself props. Nice try.";
   if (!player.propped) await db().addProp({ from: await ownerOf(device), to, week: weekOf().key });
   return null;
+}
+
+/* ---------- Bug bounties ---------- */
+
+/** Pays the device a feedback note came from. Safe to call twice for the same note. */
+export const payBounty = (feedbackId: number, device: string) => db().addBounty(feedbackId, device);
+
+/** Feedback notes that have been paid. */
+export const paidNotes = async () => new Set((await db().bounties()).map((b) => b.feedbackId));
+
+/** Notes this player was paid for, from any of their linked devices. */
+export async function bountiesOf(device: string): Promise<number[]> {
+  const [links, all] = await Promise.all([db().links(), db().bounties()]);
+  const owner = (d: string) => links.get(d) ?? d;
+  return all.filter((b) => owner(b.device) === owner(device)).map((b) => b.feedbackId);
 }
 
 /** This player's private key, which joins their other devices to the same score. */
@@ -292,7 +338,7 @@ export async function linkDevice(device: string, linkKey: string): Promise<boole
 
 export async function adminPlayers() {
   const [board, profiles, links] = await Promise.all([leaderboard("all", null, Infinity), db().profiles(), db().links()]);
-  const hidden = profiles.filter((p) => p.hidden && !links.has(p.device)).map((p) => ({ id: p.id, name: p.name || autoName(p.id), points: 0, reports: 0, checks: 0, photos: 0, fixes: 0, votes: 0, rank: null, hidden: true }));
+  const hidden = profiles.filter((p) => p.hidden && !links.has(p.device)).map((p) => ({ id: p.id, name: p.name || autoName(p.id), points: 0, reports: 0, checks: 0, photos: 0, fixes: 0, votes: 0, bugs: 0, rank: null, hidden: true }));
   return [...board.players.slice(0, 200).map((p) => ({ ...p, hidden: false })), ...hidden];
 }
 

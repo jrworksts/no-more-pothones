@@ -52,7 +52,10 @@ import {
   playedToday,
   STARTER,
   StarterKey,
+  BUG_HUNTER,
   FOUNDING_SCOUT,
+  collectBounties,
+  newBounties,
   finishStarter,
   nextStarter,
   setStarterDevice,
@@ -107,7 +110,21 @@ type Payoff = {
   fix?: boolean;
   /** Set when this action finished a starter mission. */
   starter?: { done: number; next: StarterKey | null; badge: boolean };
+  /** A bug they reported got fixed: show the Bug Hunter badge. */
+  bug?: boolean;
 };
+
+function BugBadge() {
+  return (
+    <div className="scout-badge bug">
+      <span aria-hidden>🐛</span>
+      <span>
+        <b>Bug Hunter</b>
+        <small>Found a bug in the game and helped get it fixed.</small>
+      </span>
+    </div>
+  );
+}
 
 export function Icon({ name, size = 18, className }: { name: string; size?: number; className?: string }) {
   return (
@@ -994,6 +1011,40 @@ export default function App() {
   // Controls stay hidden during the intro cards, then fly in with the first mission.
   const walkthrough = explainer || !!scanAsk;
   const [reveal, setReveal] = useState(false);
+
+  // Bug bounties: ask when the game opens or comes back to the front, and celebrate once nothing else is on screen.
+  const [bounties, setBounties] = useState<number[]>([]);
+  useEffect(() => {
+    const check = () => {
+      if (document.visibilityState === "visible")
+        api<{ ids: number[] }>("/api/bounty")
+          .then((r) => setBounties(r.ids))
+          .catch(() => {});
+    };
+    check();
+    document.addEventListener("visibilitychange", check);
+    return () => document.removeEventListener("visibilitychange", check);
+  }, []);
+  const wonBounties = loaded ? newBounties(player, bounties) : [];
+  const busyScreen = intro || walkthrough || reveal || reporting || !!draft || !!payoff || !!feedback || !!streakWin || guide || searchOpen;
+  useEffect(() => {
+    if (!wonBounties.length || busyScreen) return;
+    const t = setTimeout(() => {
+      const n = wonBounties.length;
+      updatePlayer((p) => collectBounties(p, wonBounties));
+      setPayoff({
+        xp: XP.bounty * n,
+        title: "Bug squashed!",
+        lines: [{ icon: "check", color: "#76F2B2", text: n > 1 ? `You told us about ${n} bugs, and we fixed them. Thank you!` : "You told us about a bug, and we fixed it. Thank you!" }],
+        bug: true,
+      });
+      sfx("fanfare");
+      burst("#76F2B2");
+      buzz(40);
+    }, 900);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wonBounties.join(), busyScreen]);
   const wasWalkthrough = useRef(false);
   useEffect(() => {
     if (walkthrough) wasWalkthrough.current = true;
@@ -1398,6 +1449,7 @@ export default function App() {
           <div className="payoff glass clip" role="dialog" aria-live="polite" onClick={(e) => e.stopPropagation()}>
             <span className="kicker green">{payoff.title}</span>
             {payoff.xp > 0 && <strong className="payoff-xp">+{payoff.xp} XP</strong>}
+            {payoff.bug && <BugBadge />}
             {payoff.starter?.badge && (
               <div className="scout-badge">
                 <Icon name="shield" size={34} />
@@ -2436,6 +2488,7 @@ function Mine({
         </div>
       )}
       {player.badges.includes(FOUNDING_SCOUT) && <PrizeClaim />}
+      {player.badges.includes(BUG_HUNTER) && <BugBadge />}
       <div className="tiles">
         <Tile label="Following" value={following} />
         <Tile label="Your checks" value={player.checked.length} accent="#CE8AFF" />

@@ -1,5 +1,6 @@
 import type { Feedback } from "./feedback";
 import type { ReplyBanner } from "./types";
+import { XP } from "./xp";
 
 /* The email a player gets when the team answers their feedback.
  * Tables and inline styles, because mail apps ignore most CSS.
@@ -11,6 +12,21 @@ const LOOK: Record<ReplyBanner, { title: string; color: string }> = {
 };
 const TEAM = "The No More Potholes team";
 
+/** Ready-made answer behind the "Bug fixed" button in /admin. */
+export const FIXED_REPLY = {
+  subject: "You found a bug, and we fixed it",
+  message: `Hi,
+
+Thank you for telling us something wasn't working. We tracked the problem down and fixed it.
+
+If you spot anything else, tap Feedback on the map. Every note goes straight to our team.`,
+  banner: "fixed" as ReplyBanner,
+};
+const BOUNTY = {
+  title: `Bug bounty: +${XP.bounty} XP`,
+  text: "You also earned the Bug Hunter badge. To collect, open the game on the same device and browser you wrote to us from.",
+};
+
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
 export function replyEmail(f: Pick<Feedback, "message">, reply: { subject: string; message: string; banner: ReplyBanner }, site: string) {
@@ -20,6 +36,11 @@ export function replyEmail(f: Pick<Feedback, "message">, reply: { subject: strin
   const preview = (paragraphs.find((p) => p.length > 30) ?? reply.subject).replace(/\s+/g, " ").slice(0, 120);
   const quote = f.message
     ? `<tr><td style="padding:0 24px 24px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td bgcolor="#101727" style="padding:14px 16px;border-left:4px solid #CE8AFF;border-radius:6px;font-size:14px;line-height:1.5;color:#C9C5B8;word-break:break-word"><b style="color:#CE8AFF">You wrote:</b><br>${esc(f.message).replace(/\n/g, "<br>")}</td></tr></table></td></tr>`
+    : "";
+  // A "Bug squashed!" answer always pays the bounty (see the admin feedback route).
+  const paid = reply.banner === "fixed";
+  const bounty = paid
+    ? `<tr><td style="padding:0 24px 24px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" bgcolor="#101727" style="padding:18px 16px;border:2px solid #76F2B2;border-radius:8px"><div style="font-size:24px;font-weight:bold;color:#76F2B2">${BOUNTY.title}</div><div style="padding-top:6px;font-size:15px;line-height:1.5;color:#FFF5DF">${BOUNTY.text}</div></td></tr></table></td></tr>`
     : "";
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><meta name="supported-color-schemes" content="dark"></head>
 <body style="margin:0;padding:0;background:#101727">
@@ -31,11 +52,12 @@ export function replyEmail(f: Pick<Feedback, "message">, reply: { subject: strin
 ${body}
 <p style="margin:0 0 20px;font-size:17px;line-height:1.55;font-weight:bold;color:${look.color}">${TEAM}</p>
 </td></tr>
+${bounty}
 ${quote}
 <tr><td align="center" style="padding:0 24px 26px"><a href="${esc(site)}" style="display:inline-block;padding:14px 24px;background:#FF7800;color:#1A0D00;font-size:16px;font-weight:bold;text-decoration:none;border-radius:6px">Open the map</a></td></tr>
 </table>
 <div style="font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.5;color:#A9A79F;padding:16px">You're getting this because you sent us feedback.<br>Making Corpus Christi the first pothole-free city in America.</div>
 </td></tr></table></body></html>`;
-  const text = `${paragraphs.join("\n\n")}\n\n${TEAM}\n${site}${f.message ? `\n\nYou wrote:\n${f.message.replace(/^/gm, "> ")}` : ""}`;
+  const text = `${paragraphs.join("\n\n")}\n\n${TEAM}\n${site}${paid ? `\n\n${BOUNTY.title}\n${BOUNTY.text}` : ""}${f.message ? `\n\nYou wrote:\n${f.message.replace(/^/gm, "> ")}` : ""}`;
   return { subject: reply.subject, html, text };
 }

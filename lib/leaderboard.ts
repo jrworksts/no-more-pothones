@@ -13,7 +13,8 @@ export const TOP = 10;
 
 /** One thing a device did on a pothole. */
 export interface Activity {
-  kind: "report" | "check" | "fixed" | "photo" | "vote";
+  /** "bounty" is a bug they reported that the team fixed; its potholeId is the feedback note's id. */
+  kind: "report" | "check" | "fixed" | "photo" | "vote" | "bounty";
   device: string;
   potholeId: number;
   /** Device that added the pothole. */
@@ -30,6 +31,8 @@ export interface Score {
   photos: number;
   fixes: number;
   votes: number;
+  /** Bugs they found that got fixed. */
+  bugs: number;
   /** When they last scored; the earlier player wins a tie. */
   last: number;
 }
@@ -79,7 +82,7 @@ export function weekOf(now = Date.now()) {
   return { key, start: midnight(key), end: midnight(noon.toISOString().slice(0, 10)) };
 }
 
-const empty = (): Score => ({ points: 0, reports: 0, checks: 0, photos: 0, fixes: 0, votes: 0, last: 0 });
+const empty = (): Score => ({ points: 0, reports: 0, checks: 0, photos: 0, fixes: 0, votes: 0, bugs: 0, last: 0 });
 
 /** Scores per player. `ownerOf` joins a player's linked devices; `since` keeps only later activity. */
 export function scorePlayers(rows: Activity[], ownerOf: (device: string) => string, since = 0): Map<string, Score> {
@@ -101,7 +104,7 @@ export function scorePlayers(rows: Activity[], ownerOf: (device: string) => stri
     // Each kind counts once per pothole, even across a player's linked devices.
     if (seen.has(`${r.kind}:${spot}`)) continue;
     seen.add(`${r.kind}:${spot}`);
-    if (r.kind !== "fixed") {
+    if (r.kind !== "fixed" && r.kind !== "bounty") {
       const key = `${r.player}:${r.kind}:${dayFmt.format(r.t)}`;
       const n = (capped.get(key) || 0) + 1;
       capped.set(key, n);
@@ -125,6 +128,9 @@ export function scorePlayers(rows: Activity[], ownerOf: (device: string) => stri
     } else if (r.kind === "fixed") {
       s.fixes++;
       s.points += fixProof.has(spot) ? XP.fixPhoto : XP.fixQuick;
+    } else if (r.kind === "bounty") {
+      s.bugs++;
+      s.points += XP.bounty;
     } else {
       s.votes++;
       s.points += XP.vote;

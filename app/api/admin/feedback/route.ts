@@ -1,20 +1,21 @@
 import { bad, isAdmin, json } from "@/lib/http";
 import { feedbackDb } from "@/lib/feedback";
 import { SITE, sendPlain } from "@/lib/alerts";
-import { replyEmail } from "@/lib/replyEmail";
+import { paidNotes, payBounty } from "@/lib/players";
+import { FIXED_REPLY, replyEmail } from "@/lib/replyEmail";
 import { REPLY_BANNERS, REPLY_MAX } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   if (!isAdmin(req)) return bad("Unauthorized", 401);
-  const { items, ...counts } = await feedbackDb().list(200);
-  return json({ ...counts, items: items.map(({ device: _d, ...f }) => f) });
+  const [{ items, ...counts }, paid] = await Promise.all([feedbackDb().list(200), paidNotes()]);
+  return json({ ...counts, items: items.map(({ device: _d, ...f }) => ({ ...f, bounty: paid.has(f.id) })) });
 }
 
 const sending = new Set<number>();
 
-/** Emails an answer to the address the player left, or just returns it when `preview` is set. */
+/** Emails an answer to the address the player left, or just returns it when `preview` is set. A "Bug squashed!" answer also pays the bug bounty. */
 async function reply(id: number, r: { subject?: unknown; message?: unknown; banner?: unknown; preview?: unknown }) {
   const f = await feedbackDb().get(id);
   if (!f) return bad("That note is gone.", 404);
@@ -30,6 +31,8 @@ async function reply(id: number, r: { subject?: unknown; message?: unknown; bann
   if (sending.has(id)) return bad("That reply is already on its way.", 409);
   sending.add(id);
   try {
+    // Paid first, because the email promises it.
+    if (banner === "fixed") await payBounty(id, f.device);
     const sent = await sendPlain(f.email, mail.subject, mail.html, mail.text).catch((e) => {
       console.error("[feedback] reply", e);
       return false;
@@ -43,13 +46,24 @@ async function reply(id: number, r: { subject?: unknown; message?: unknown; bann
   return json({ ok: true });
 }
 
-/** {id, done} files a note away or reopens it; {id, remove: true} deletes it; {id, reply} answers it by email. */
+/** The bug is fixed: pay the player, and email them unless they left no address or already got an answer. */
+async function fixed(id: number) {
+  const f = await feedbackDb().get(id);
+  if (!f) return bad("That note is gone.", 404);
+  if (f.email && !f.repliedAt) return reply(id, FIXED_REPLY);
+  await payBounty(id, f.device);
+  await feedbackDb().setDone(id, true);
+  return json({ ok: true });
+}
+
+/** {id, fixed: true} pays the bug bounty and sends the ready-made answer; {id, done} files a note away or reopens it; {id, remove: true} deletes it; {id, reply} answers it by email. */
 export async function POST(req: Request) {
   if (!isAdmin(req)) return bad("Unauthorized", 401);
-  const body = (await req.json().catch(() => null)) as { id?: number; done?: boolean; remove?: boolean; reply?: Record<string, unknown> } | null;
+  const body = (await req.json().catch(() => null)) as { id?: number; done?: boolean; remove?: boolean; fixed?: boolean; reply?: Record<string, unknown> } | null;
   const id = Number(body?.id);
   if (!Number.isInteger(id) || id < 1) return bad("Bad id");
   if (body?.reply) return reply(id, body.reply);
+  if (body?.fixed) return fixed(id);
   if (body?.remove) await feedbackDb().remove(id);
   else await feedbackDb().setDone(id, Boolean(body?.done));
   return json({ ok: true });
