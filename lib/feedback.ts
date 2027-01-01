@@ -18,9 +18,12 @@ export interface Feedback {
   platform: string;
   device: string;
   done: boolean;
+  /** When the team last emailed an answer, and what it said. */
+  repliedAt: string | null;
+  reply: string;
   createdAt: string;
 }
-export type NewFeedback = Omit<Feedback, "id" | "done" | "createdAt">;
+export type NewFeedback = Omit<Feedback, "id" | "done" | "repliedAt" | "reply" | "createdAt">;
 
 export const PER_DEVICE_DAY = 10;
 /** Site-wide brake, so a bot that changes address can't fill the database or the mailbox. */
@@ -33,7 +36,10 @@ interface FeedbackDb {
   add(f: NewFeedback): Promise<Feedback>;
   /** Newest first, open ones before done ones. */
   list(limit: number): Promise<{ items: Feedback[]; total: number; open: number }>;
+  get(id: number): Promise<Feedback | null>;
   setDone(id: number, done: boolean): Promise<void>;
+  /** Records the answer and files the note away. */
+  setReplied(id: number, reply: string): Promise<void>;
   remove(id: number): Promise<void>;
 }
 
@@ -59,6 +65,8 @@ class PgFeedback implements FeedbackDb {
           done boolean not null default false,
           created_at timestamptz not null default now()
         );
+        alter table feedback add column if not exists replied_at timestamptz;
+        alter table feedback add column if not exists reply text not null default '';
         create index if not exists feedback_created on feedback (created_at);`,
       )
       .catch((e) => {
@@ -89,6 +97,13 @@ class PgFeedback implements FeedbackDb {
     ]);
     return { items: items.map(row), total: n.total as number, open: n.open as number };
   }
+  async get(id: number) {
+    const [r] = await this.q("select * from feedback where id = $1", [id]);
+    return r ? row(r) : null;
+  }
+  async setReplied(id: number, reply: string) {
+    await this.q("update feedback set replied_at = now(), reply = $2, done = true where id = $1", [id, reply]);
+  }
   async setDone(id: number, done: boolean) {
     await this.q("update feedback set done = $2 where id = $1", [id, done]);
   }
@@ -107,6 +122,8 @@ function row(r: Record<string, unknown>): Feedback {
     platform: r.platform as string,
     device: r.device as string,
     done: Boolean(r.done),
+    repliedAt: r.replied_at ? new Date(r.replied_at as string).toISOString() : null,
+    reply: r.reply as string,
     createdAt: new Date(r.created_at as string).toISOString(),
   };
 }
@@ -139,7 +156,7 @@ class JsonFeedback implements FeedbackDb {
   }
   add(f: NewFeedback) {
     return this.write((list) => {
-      const item: Feedback = { ...f, id: Math.max(0, ...list.map((x) => x.id)) + 1, done: false, createdAt: new Date().toISOString() };
+      const item: Feedback = { ...f, id: Math.max(0, ...list.map((x) => x.id)) + 1, done: false, repliedAt: null, reply: "", createdAt: new Date().toISOString() };
       list.push(item);
       return item;
     });
@@ -148,6 +165,15 @@ class JsonFeedback implements FeedbackDb {
     const all = await this.load();
     const items = [...all].sort((a, b) => Number(a.done) - Number(b.done) || b.id - a.id).slice(0, limit);
     return { items, total: all.length, open: all.filter((f) => !f.done).length };
+  }
+  async get(id: number) {
+    return (await this.load()).find((f) => f.id === id) ?? null;
+  }
+  setReplied(id: number, reply: string) {
+    return this.write((list) => {
+      const f = list.find((x) => x.id === id);
+      if (f) Object.assign(f, { repliedAt: new Date().toISOString(), reply, done: true });
+    });
   }
   setDone(id: number, done: boolean) {
     return this.write((list) => {

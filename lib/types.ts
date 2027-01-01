@@ -195,3 +195,10 @@ export const FEEDBACK_KINDS = [
 ] as const;
 export type FeedbackKind = (typeof FEEDBACK_KINDS)[number]["id"];
 export const FEEDBACK_MAX = 1000;
+/** Headline picture on the email that answers a note. */
+export const REPLY_BANNERS = [
+  { id: "thanks", label: "Thanks, scout!" },
+  { id: "fixed", label: "Bug squashed!" },
+] as const;
+export type ReplyBanner = (typeof REPLY_BANNERS)[number]["id"];
+export const REPLY_MAX = 4000;

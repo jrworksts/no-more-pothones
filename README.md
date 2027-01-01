@@ -66,7 +66,7 @@ node scripts/import-csv.mjs potholes.csv https://YOUR-SITE
 | POST | `/api/potholes/:id/photos` | Add a photo (`kind=before\|after`) |
 | GET | `/api/photos/:id` | Photo bytes |
 | GET | `/api/stats` | Scoreboard |
-| POST | `/api/feedback` | Feedback about the site: `{"kind": "love" \| "idea" \| "confused" \| "broken", "message", "email"?}`. Read it in `/admin`. |
+| POST | `/api/feedback` | Feedback about the site: `{"kind": "love" \| "idea" \| "confused" \| "broken", "message", "email"?}`. Read it in `/admin`, where Reply emails a styled answer to players who left an address. |
 | PATCH | `/api/potholes/:id` | Admin: `status`, `ticketStatus` (`not_filed\|filed\|closed`), `ticketNumber`, `funded`, `proSeverity` |
 
 ## Stack

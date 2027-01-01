@@ -6,6 +6,9 @@ import {
   CITY_311_URL,
   FEEDBACK_KINDS,
   FeedbackKind,
+  REPLY_BANNERS,
+  REPLY_MAX,
+  ReplyBanner,
   PotholeDetail,
   PotholeSummary,
   STATUSES,
@@ -694,13 +697,102 @@ interface FeedbackRow {
   screen: string;
   platform: string;
   done: boolean;
+  repliedAt: string | null;
+  reply: string;
   createdAt: string;
+}
+
+/** Write an answer, see the exact email, then send it from the alerts address. */
+function ReplyForm({ f, token, onClose, onSent }: { f: FeedbackRow; token: string; onClose: () => void; onSent: () => void }) {
+  const [subject, setSubject] = useState("Thanks for your note about No More Potholes");
+  const [message, setMessage] = useState("Hi,\n\n");
+  const [banner, setBanner] = useState<ReplyBanner>(f.kind === "broken" ? "fixed" : "thanks");
+  const [preview, setPreview] = useState<{ to: string; html: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const call = async (show: boolean) => {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await api<{ to: string; html: string }>("/api/admin/feedback", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ id: f.id, reply: { subject, message, banner, preview: show } }),
+      });
+      if (show) setPreview(r);
+      else onSent();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (preview) {
+    return (
+      <div className="reply-form">
+        <p className="small">
+          To <b>{preview.to}</b>
+          <br />
+          Subject: <b>{subject}</b>
+        </p>
+        <iframe title="Email preview" sandbox="" srcDoc={preview.html} />
+        {error && <p className="error">{error}</p>}
+        <div className="row">
+          <button className="primary" disabled={busy} onClick={() => call(false)}>
+            {busy ? "Sending…" : `Send to ${preview.to}`}
+          </button>
+          <button className="ghost" disabled={busy} onClick={() => setPreview(null)}>
+            Edit
+          </button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <form
+      className="reply-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        call(true);
+      }}
+    >
+      <label>
+        Subject
+        <input type="text" value={subject} maxLength={150} required onChange={(e) => setSubject(e.target.value)} />
+      </label>
+      <label>
+        Message
+        <textarea rows={9} value={message} maxLength={REPLY_MAX} required autoFocus onChange={(e) => setMessage(e.target.value)} />
+      </label>
+      <label>
+        Picture headline
+        <select value={banner} onChange={(e) => setBanner(e.target.value as ReplyBanner)}>
+          {REPLY_BANNERS.map((b) => (
+            <option key={b.id} value={b.id}>
+              {b.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="muted small">Signed &quot;The No More Potholes team&quot;, with their note quoted below.</p>
+      {error && <p className="error">{error}</p>}
+      <div className="row">
+        <button className="primary" disabled={busy}>
+          Preview email
+        </button>
+        <button type="button" className="ghost" onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
 }
 
 function FeedbackInbox({ token }: { token: string }) {
   const [data, setData] = useState<{ total: number; open: number; items: FeedbackRow[] } | null>(null);
   const [error, setError] = useState("");
   const [showDone, setShowDone] = useState(false);
+  const [replying, setReplying] = useState<number | null>(null);
   const auth = { authorization: `Bearer ${token}` };
   const load = useCallback(async () => {
     try {
@@ -747,8 +839,32 @@ function FeedbackInbox({ token }: { token: string }) {
                       </>
                     )}
                   </span>
+                  {f.repliedAt && (
+                    <details className="small">
+                      <summary>✉️ Replied {new Date(f.repliedAt).toLocaleString()}</summary>
+                      <div className="feedback-text">{f.reply}</div>
+                    </details>
+                  )}
+                  {replying === f.id && (
+                    <ReplyForm
+                      f={f}
+                      token={token}
+                      onClose={() => setReplying(null)}
+                      onSent={() => {
+                        setReplying(null);
+                        load();
+                      }}
+                    />
+                  )}
                 </td>
                 <td className="feedback-actions">
+                  {f.email && replying !== f.id && (
+                    <>
+                      <button className="ghost" onClick={() => setReplying(f.id)}>
+                        {f.repliedAt ? "Reply again" : "Reply"}
+                      </button>{" "}
+                    </>
+                  )}
                   <button className="ghost" onClick={() => post({ id: f.id, done: !f.done })}>
                     {f.done ? "Reopen" : "✓ Done"}
                   </button>{" "}
