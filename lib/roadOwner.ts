@@ -126,6 +126,7 @@ export async function tagRoadOwners(limit = 200) {
   if (running) return 0;
   running = true;
   let n = 0;
+  let failed = 0;
   try {
     const store = getStore();
     for (const p of await store.untagged(limit)) {
@@ -133,9 +134,10 @@ export async function tagRoadOwners(limit = 200) {
         const r = await lookupRoadOwner(p.lat, p.lng, p.street, p.source);
         await store.setRoadOwner(p.id, r.owner, r.name);
         n++;
+        failed = 0;
       } catch (e) {
         console.error("[road-owner]", p.id, (e as Error).message);
-        break; // service hiccup: try again next run
+        if (++failed >= 3) break; // the map services look down: try again next run
       }
       await new Promise((r) => setTimeout(r, 400));
     }

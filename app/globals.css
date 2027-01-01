@@ -803,3 +803,15 @@ button { -webkit-tap-highlight-color: transparent; }
 .pic.item { justify-content: space-between; padding: 10px 14px; background: #fff; color: #1b1b1f; font-size: 15.5px; box-shadow: 0 0 0 2.5px var(--orange); }
 @keyframes hitPulse { from { box-shadow: 0 0 0 0 rgba(255,120,0,.65); } to { box-shadow: 0 0 0 13px rgba(255,120,0,0); } }
 @media (prefers-reduced-motion: reduce) { .pic .btn.hit { animation: none; } }
+
+/* ---------- Report: where is it, and photos ---------- */
+.hint.ask { flex-direction: column; align-items: stretch; gap: 10px; width: min(360px, calc(100% - 20px)); padding: 16px; white-space: normal; text-align: center; z-index: 8; }
+.hint.ask strong { font-size: 17px; }
+.hint.ask .cta, .hint.ask .cta-ghost { justify-content: center; }
+.hint.ask .link { align-self: center; }
+.pin-search { max-width: none; padding: 2px 12px; text-align: left; animation: none; }
+.photo-pick { display: flex; gap: 10px; }
+.photo-pick .photo-drop { flex: 1; padding: 16px 8px; }
+@media (pointer: fine) { .photo-pick .from-camera, .from-gallery { display: none; } }
+.thumbs button { position: relative; padding: 0; border: 0; background: none; }
+.thumbs button span { position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; color: #fff; background: rgba(8, 12, 22, .8); }
