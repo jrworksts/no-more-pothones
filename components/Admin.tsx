@@ -491,11 +491,12 @@ interface PrizeClaimRow {
   id: number;
   email: string;
   name: string;
+  /** Empty on claims from when the prize was a gift card. */
+  code: string;
   sent: boolean;
   createdAt: string;
 }
 
-/** Gift cards claimed by players who finished the starter missions. */
 interface AdminPlayer {
   id: string;
   rank: number | null;
@@ -559,6 +560,7 @@ function Players({ token }: { token: string }) {
   );
 }
 
+/** Gift codes claimed by players who finished the starter missions. They're emailed automatically. */
 function PrizeClaims({ token }: { token: string }) {
   const [data, setData] = useState<{ name: string; limit: number; claims: PrizeClaimRow[] } | null>(null);
   const auth = { authorization: `Bearer ${token}` };
@@ -575,10 +577,10 @@ function PrizeClaims({ token }: { token: string }) {
   return (
     <section className="prize-claims">
       <h2>
-        Gift cards {toSend > 0 && <span className="pill">{toSend} to send</span>}
+        Gift codes {toSend > 0 && <span className="pill">{toSend} to send</span>}
       </h2>
       <p className="muted small">
-        {data.claims.length} of {data.limit} claimed ({data.name}). You get an email for each claim. Send the card, then tap <b>Mark sent</b>.
+        {data.claims.length} of {data.limit} claimed ({data.name}). Each winner is emailed the code automatically. Anyone marked <b>Promised a gift card</b> claimed before the switch and was not sent the code.
       </p>
       {data.claims.length === 0 && <p className="muted">No claims yet.</p>}
       <table className="claims">
@@ -590,10 +592,21 @@ function PrizeClaims({ token }: { token: string }) {
                 <b>{c.name || "No name"}</b>
                 <br />
                 <a href={`mailto:${c.email}`}>{c.email}</a>
+                {!c.code && (
+                  <>
+                    <br />
+                    <span className="muted small">Promised a gift card</span>
+                  </>
+                )}
               </td>
               <td className="muted small">{new Date(c.createdAt).toLocaleString()}</td>
               <td>
-                <button className={c.sent ? "ghost" : "primary"} onClick={() => post({ id: c.id, sent: !c.sent })}>
+                {c.code && (
+                  <button className={c.sent ? "ghost" : "primary"} onClick={() => (!c.sent || confirm(`Email the code to ${c.email} again?`)) && post({ id: c.id, resend: true })}>
+                    {c.sent ? "Resend code" : "Send code"}
+                  </button>
+                )}{" "}
+                <button className={c.sent || c.code ? "ghost" : "primary"} onClick={() => post({ id: c.id, sent: !c.sent })}>
                   {c.sent ? "✓ Sent" : "Mark sent"}
                 </button>{" "}
                 <button className="text-btn danger" onClick={() => confirm(`Remove ${c.email}'s claim and free the slot?`) && post({ id: c.id, remove: true })}>
