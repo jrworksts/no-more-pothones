@@ -150,9 +150,6 @@ a { color: var(--purple); }
 .answer.fixed { background: var(--green); color: #052b1a; box-shadow: 0 8px 24px rgba(118, 242, 178, 0.3); }
 .small-links { gap: 6px; color: var(--muted); font-size: 14px; }
 .safety { display: flex; align-items: center; gap: 7px; justify-content: center; font-size: 12.5px; color: var(--muted); margin: 0; }
-.photo-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 22px 14px; border: 1.5px dashed rgba(206, 138, 255, 0.45); background: rgba(206, 138, 255, 0.06); border-radius: 8px; color: var(--ivory); font-size: 13.5px; text-align: center; }
-.photo-empty svg { color: var(--purple); }
-.photo-empty b { color: var(--purple); }
 .done-banner { display: flex; align-items: center; gap: 10px; background: rgba(118, 242, 178, 0.14); border: 1px solid var(--green); color: var(--green); padding: 12px 14px; border-radius: 8px; font-weight: 700; }
 .more-toggle { color: var(--muted); font-size: 13.5px; }
 
@@ -825,3 +822,16 @@ button { -webkit-tap-highlight-color: transparent; }
 @media (pointer: fine) { .photo-pick .from-camera, .from-gallery { display: none; } }
 .thumbs button { position: relative; padding: 0; border: 0; background: none; }
 .thumbs button span { position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; color: #fff; background: rgba(8, 12, 22, .8); }
+
+/* Locate button: top right under the HUD, across from Feedback, clear of the mission card. */
+.locate-fab { position: absolute; right: 14px; top: 80px; z-index: 4; width: 46px; height: 46px; display: grid; place-items: center; padding: 0; border-radius: 50%; cursor: pointer; }
+.locate-fab:hover { color: var(--orange); }
+.locate-fab.busy { color: #8ab4f8; }
+.locate-fab.busy svg { animation: locateSpin 1.2s linear infinite; }
+@keyframes locateSpin { to { transform: rotate(360deg); } }
+@media (max-width: 760px) { .locate-fab { right: 10px; top: 66px; } }
+
+/* Add photos to a pothole that's already on the map. */
+.add-photos p { margin: 0 0 8px; font-size: 14px; }
+.add-photos p b { color: var(--purple); white-space: nowrap; }
+.add-photos .photo-drop { display: flex; color: var(--ivory); font-family: inherit; padding: 13px 8px; }

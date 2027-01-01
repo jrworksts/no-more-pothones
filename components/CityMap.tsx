@@ -17,10 +17,10 @@ const GOOGLE_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || "";
 export const HAS_GOOGLE_3D = Boolean(GOOGLE_KEY);
 
 const STYLE = "https://tiles.openfreemap.org/styles/liberty";
-// The intro looks south-west down Shoreline Boulevard, so the bay and skyline frame the shot and
-// the old Harbor Bridge (still in Google's imagery, north of downtown) stays behind the camera.
-const SHORELINE = { center: [-97.3925, 27.7905] as [number, number], zoom: 15.4, pitch: 64, bearing: 208 };
-const BAY_START = { center: [-97.355, 27.81] as [number, number], zoom: 12.6, pitch: 70, bearing: 235 };
+// The game opens facing north over downtown, like any other map. The camera is tilted down enough that the
+// old Harbor Bridge (still in Google's imagery, north of downtown) stays above the top of the screen.
+const DOWNTOWN = { center: [-97.3935, 27.7905] as [number, number], zoom: 15.7, pitch: 45, bearing: 0 };
+const BAY_START = { center: [-97.372, 27.784] as [number, number], zoom: 13.6, pitch: 58, bearing: 285 };
 const PIN_HEIGHT = 32; // metres
 /** Google 3D tile detail: coarser while the camera moves, sharper once it settles. */
 const SSE_MOVING = 24;
@@ -34,7 +34,10 @@ interface Props {
   mode: MapMode;
   placing: boolean;
   draftPin: { lat: number; lng: number } | null;
-  flyTo: { lat: number; lng: number; key: number } | null;
+  /** Where to go. `north` also turns the map back to north. */
+  flyTo: { lat: number; lng: number; key: number; north?: boolean } | null;
+  /** The player's own location, shown as a blue dot. */
+  me: { lat: number; lng: number; accuracy: number } | null;
   /** While true the landing screen covers the map; the camera waits over the bay so tiles can load. */
   intro: boolean;
   /** Draw the "turn your street green" tiles. */
@@ -60,6 +63,8 @@ export default function CityMap(props: Props) {
   const [ready, setReady] = useState(false);
   const tilesetRef = useRef<{ options: { maximumScreenSpaceError?: number }; isLoaded?: () => boolean } | null>(null);
   const flewIn = useRef(false);
+  /** The player turned the map by hand, so trips around town keep their heading. Until then, north is up. */
+  const turned = useRef(false);
   // Cover the map until Google's 3D city is sharp, so nobody sees the placeholder buildings or the
   // blurry first tiles. A shared pothole link (?p=) also waits until the camera has jumped there.
   const [veil, setVeil] = useState(() => props.mode === "photoreal" && HAS_GOOGLE_3D);
@@ -96,7 +101,7 @@ export default function CityMap(props: Props) {
     const map = new maplibregl.Map({
       container: container.current,
       style: STYLE,
-      ...(props.intro ? BAY_START : SHORELINE),
+      ...(props.intro ? BAY_START : DOWNTOWN),
       maxPitch: 80,
       attributionControl: { compact: true },
       maxBounds: [
@@ -105,7 +110,10 @@ export default function CityMap(props: Props) {
       ],
     });
     mapRef.current = map;
-    // No zoom/compass/locate buttons: pinch, drag and the in-game "Scan my area" cover it.
+    // No zoom or compass buttons: pinch and drag cover it. The locate button lives in the HUD.
+    map.on("rotatestart", (e) => {
+      if (e.originalEvent) turned.current = true;
+    });
     const setSse = (v: number) => {
       if (tilesetRef.current) tilesetRef.current.options.maximumScreenSpaceError = v;
     };
@@ -138,23 +146,25 @@ export default function CityMap(props: Props) {
     };
   }, []);
 
-  // When the landing screen is dismissed, sweep in from the bay to Shoreline (unless a deep link takes over).
+  // When the landing screen is dismissed, sweep in from the bay to downtown, turning north (unless a deep link takes over).
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !ready || props.intro || flewIn.current) return;
     flewIn.current = true;
     if (new URLSearchParams(window.location.search).get("p") || props.flyTo) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) map.jumpTo(SHORELINE);
-    else map.flyTo({ ...SHORELINE, duration: 5200, curve: 1.1, essential: true });
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) map.jumpTo(DOWNTOWN);
+    else map.flyTo({ ...DOWNTOWN, duration: 5200, curve: 1.1, essential: true });
   }, [props.intro, ready, props.flyTo]);
 
   // Fly to a requested place (search result, deep link, new report).
   useEffect(() => {
     if (!props.flyTo || !mapRef.current) return;
+    if (props.flyTo.north) turned.current = false;
+    const bearing = turned.current ? mapRef.current.getBearing() : 0;
     if (pendingJump.current) {
       // A shared link: go straight there so the 3D tiles load once, sharp, behind the cover.
       pendingJump.current = false;
-      mapRef.current.jumpTo({ center: [props.flyTo.lng, props.flyTo.lat], zoom: 17.2, pitch: 52, bearing: mapRef.current.getBearing() });
+      mapRef.current.jumpTo({ center: [props.flyTo.lng, props.flyTo.lat], zoom: 17.2, pitch: 52, bearing });
       setJumped(Date.now()); // start loading Google tiles only now, for this spot
       // Reveal once every tile for this view has arrived (checked a few times a second), or after 7 s.
       const started = Date.now();
@@ -171,6 +181,9 @@ export default function CityMap(props: Props) {
       center: [props.flyTo.lng, props.flyTo.lat],
       zoom: Math.max(mapRef.current.getZoom(), 17),
       pitch: 60,
+      bearing,
+      // On phones the mission card covers the lower half, so land the blue dot above it.
+      offset: props.flyTo.north && window.matchMedia("(max-width: 900px)").matches ? [0, -120] : [0, 0],
       duration: 2200,
       essential: true,
     });
@@ -306,6 +319,34 @@ export default function CityMap(props: Props) {
       }),
     );
 
+    if (props.me) {
+      const at = props.me;
+      const dot = { data: [at], stroked: true, getPosition: () => [at.lng, at.lat, base + 0.6] as [number, number, number], parameters: noDepth };
+      layers.push(
+        new ScatterplotLayer({
+          ...dot,
+          id: "me-accuracy",
+          radiusUnits: "meters",
+          lineWidthUnits: "pixels",
+          getRadius: Math.min(at.accuracy, 400),
+          getFillColor: [66, 133, 244, 45],
+          getLineColor: [66, 133, 244, 130],
+          getLineWidth: 1,
+        }),
+        new ScatterplotLayer({
+          ...dot,
+          id: "me-dot",
+          billboard: true,
+          radiusUnits: "pixels",
+          lineWidthUnits: "pixels",
+          getRadius: 9,
+          getFillColor: [66, 133, 244, 255],
+          getLineColor: [255, 255, 255, 255],
+          getLineWidth: 3,
+        }),
+      );
+    }
+
     if (props.draftPin) {
       const d = props.draftPin;
       layers.push(
@@ -339,7 +380,7 @@ export default function CityMap(props: Props) {
       layers,
       getCursor: ({ isHovering }) => (propsRef.current.placing ? "crosshair" : isHovering ? "pointer" : "grab"),
     });
-  }, [props.potholes, props.selectedId, props.mode, props.draftPin, props.showBlocks, ready, jumped]);
+  }, [props.potholes, props.selectedId, props.mode, props.draftPin, props.me, props.showBlocks, ready, jumped]);
 
   // Placeholder buildings only show in the plain street map; under Google 3D they just flash first.
   useEffect(() => {
