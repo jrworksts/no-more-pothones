@@ -3,7 +3,7 @@ import { createHash } from "crypto";
 import { Pool } from "pg";
 
 /**
- * First-party visit counting for the launch test. No third-party scripts, no IP addresses,
+ * First-party visit counting, separate from Google Analytics (see lib/client.ts). No IP addresses,
  * no fingerprinting: each browser is a hashed copy of the anonymous device cookie, and each
  * event is stored at most once per browser per day. That is enough to answer
  * "do people come back?" and "which ad brought them?".
@@ -12,6 +12,9 @@ export const EVENTS = [
   "visit", // opened the site
   "start", // tapped Get started
   "explained", // finished the walkthrough
+  "scan_yes", // let the map find potholes near them
+  "scan_no",
+  "locate", // used their location
   "find_street", // searched their street
   "vote",
   "check", // still there / fixed
@@ -24,6 +27,22 @@ export const EVENTS = [
   "install_guide", // opened the add to home screen guide
   "install_open_browser", // left an in-app browser to add it
   "installed", // opened or installed the app
+  // Starter missions: taken or skipped
+  "accept_vote",
+  "skip_vote",
+  "accept_check",
+  "skip_check",
+  "accept_install",
+  "skip_install",
+  "accept_report",
+  "skip_report",
+  "camera_report", // started a report with a photo
+  "camera_skip",
+  "prize_claim", // claimed a gift code
+  "push_on", // turned on phone alerts
+  "streak3",
+  "streak7",
+  "streak30",
 ] as const;
 export type AnalyticsEvent = (typeof EVENTS)[number];
 const ACTIONS: AnalyticsEvent[] = ["vote", "check", "report", "photo"];

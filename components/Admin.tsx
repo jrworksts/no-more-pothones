@@ -330,6 +330,26 @@ const FUNNEL_LABEL: Record<string, string> = {
   photo: "Added a photo",
   share: "Shared",
   follow: "Followed a pothole",
+  scan_yes: "Scanned for potholes near them",
+  scan_no: "Skipped the scan",
+  locate: "Used their location",
+  fix_mission: "Took an \"Is it fixed?\" mission",
+  feedback: "Sent feedback",
+  accept_vote: "Accepted mission: vote",
+  skip_vote: "Skipped mission: vote",
+  accept_check: "Accepted mission: check",
+  skip_check: "Skipped mission: check",
+  accept_install: "Accepted mission: add to home screen",
+  skip_install: "Skipped mission: add to home screen",
+  accept_report: "Accepted mission: report",
+  skip_report: "Skipped mission: report",
+  camera_report: "Started a report with a photo",
+  camera_skip: "Started a report without a photo",
+  prize_claim: "Claimed a gift code",
+  push_on: "Turned on phone alerts",
+  streak3: "3-day streak",
+  streak7: "7-day streak",
+  streak30: "30-day streak",
 };
 
 /** Launch test numbers: do people come back, and which ad brought them. */
@@ -361,7 +381,8 @@ function LaunchStats({ token }: { token: string }) {
         ))}
       </div>
       <p className="muted small">
-        Counted on this site only: no ad trackers, no IP addresses. One browser counts as one person, and each action is
+        These are the site's own counts, without IP addresses. Google Analytics counts visits separately, so its numbers
+        will differ a little. One browser counts as one person, and each action is
         counted once per person per day.
       </p>
       <h3>Where people came from</h3>

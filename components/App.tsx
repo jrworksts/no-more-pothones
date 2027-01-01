@@ -18,7 +18,7 @@ import {
   distanceMeters,
 } from "@/lib/types";
 import { PRIZE_ADDRESS, PRIZE_TERMS, PRIZE_URL } from "@/lib/prizeTerms";
-import { api, daysSince, Place, rememberSource, shrinkPhoto, streetAt, track } from "@/lib/client";
+import { api, daysSince, Place, rememberSource, shrinkPhoto, startGoogleAnalytics, streetAt, track } from "@/lib/client";
 import { byPriority, inLine, priorityRanks } from "@/lib/priority";
 import { Suggestion, suggestPlaces } from "@/lib/places";
 import type { FollowUpdate } from "@/lib/game";
@@ -184,6 +184,7 @@ export default function App() {
       return;
     }
     rememberSource();
+    startGoogleAnalytics();
     track("visit");
     initPwa();
     setStarterDevice(isPhone());

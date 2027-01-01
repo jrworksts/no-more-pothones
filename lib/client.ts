@@ -64,7 +64,7 @@ export function daysSince(iso: string, until?: string | null) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Launch-test analytics: first-party, anonymous, once per event per day */
+/* Visit tracking: our own anonymous counts (once per event per day), plus Google Analytics */
 
 const SRC_KEY = "nmp_src";
 
@@ -83,7 +83,51 @@ export function rememberSource() {
   } catch {}
 }
 
+const GA_ID = "G-KBT0TH8K0T";
+const GA_HOST = "nomorepotholescc.com";
+/** The only URL parameters Google may see. ?restore= and ?carry= hold a player's private key. */
+const GA_PARAMS = ["p", "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "gclid"];
+
+type GaWindow = Window & { dataLayer?: unknown[]; gtag?: (...args: unknown[]) => void };
+
+/** Starts Google Analytics on the live site only. Call before anything else reads or edits the URL. */
+export function startGoogleAnalytics() {
+  const w = window as GaWindow;
+  if (w.gtag || window.location.hostname !== GA_HOST) return;
+  const here = new URL(window.location.href);
+  const clean = new URL(here.origin + here.pathname);
+  for (const k of GA_PARAMS) {
+    const v = here.searchParams.get(k);
+    if (v) clean.searchParams.set(k, v);
+  }
+  // Our Facebook and Instagram ad links carry no medium, so Google would file them under "Unassigned".
+  if (/^(fb|ig|an|msg)$/.test(here.searchParams.get("utm_source") || "") && here.searchParams.get("utm_campaign") && !here.searchParams.get("utm_medium"))
+    clean.searchParams.set("utm_medium", "paid_social");
+  let referrer = document.referrer;
+  if (referrer.startsWith(here.origin)) referrer = here.origin + "/";
+
+  const layer = (w.dataLayer = w.dataLayer || []);
+  // gtag.js only understands the arguments object itself, not an array.
+  w.gtag = function () {
+    // eslint-disable-next-line prefer-rest-params
+    layer.push(arguments);
+  };
+  w.gtag("js", new Date());
+  w.gtag("config", GA_ID, {
+    page_location: clean.toString(),
+    page_referrer: referrer,
+    allow_google_signals: false,
+    allow_ad_personalization_signals: false,
+  });
+  const s = document.createElement("script");
+  s.async = true;
+  s.src = `https://www.googletagmanager.com/gtag/js?id=${GA_ID}`;
+  document.head.appendChild(s);
+}
+
 export function track(event: string) {
+  // Google counts the visit itself as a page view.
+  if (event !== "visit") (window as GaWindow).gtag?.("event", event);
   let source = "direct";
   try {
     source = localStorage.getItem(SRC_KEY) || "direct";
