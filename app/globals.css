@@ -681,6 +681,9 @@ button { -webkit-tap-highlight-color: transparent; }
 .prize-card input { width: 100%; padding: 11px 12px; border-radius: 8px; border: 1px solid rgba(255,245,223,.25); background: rgba(16,23,39,.7); color: var(--ivory); font-size: 16px; }
 .prize-card .prize-err { color: #FF8A7A; opacity: 1; }
 .prize-code { padding: 10px 16px; border: 2px dashed #FFC940; border-radius: 8px; color: #FFC940; font-size: 24px; font-weight: 800; letter-spacing: 2px; user-select: all; }
+.prize-card .prize-nice { font-size: 24px; }
+.prize-card.won p { margin: 0; line-height: 1.45; }
+.prize-card.won a { color: #CE8AFF; }
 .prize-card.won { text-align: center; align-items: center; }
 .prize-claims table.claims { width: 100%; border-collapse: collapse; }
 .prize-claims td { padding: 8px 6px; border-bottom: 1px solid rgba(255,245,223,.1); vertical-align: middle; }

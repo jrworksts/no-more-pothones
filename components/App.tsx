@@ -17,7 +17,7 @@ import {
   needsVerification,
   distanceMeters,
 } from "@/lib/types";
-import { PRIZE_TERMS } from "@/lib/prizeTerms";
+import { PRIZE_ADDRESS, PRIZE_TERMS, PRIZE_URL } from "@/lib/prizeTerms";
 import { api, daysSince, Place, rememberSource, shrinkPhoto, streetAt, track } from "@/lib/client";
 import { byPriority, inLine, priorityRanks } from "@/lib/priority";
 import { Suggestion, suggestPlaces } from "@/lib/places";
@@ -1669,6 +1669,30 @@ function PrizeLeft({ prefix = "" }: { prefix?: string }) {
   );
 }
 
+/** The "Nice work" screen after a player claims. It matches the email they get (lib/prizeEmail.ts). */
+function PrizeWon({ info, code, place, name, email }: { info: PrizeInfo; code: string; place?: number; name?: string; email?: string }) {
+  return (
+    <div className="prize-card won">
+      <b className="prize-nice">Nice work{name ? `, ${name}` : ""}!</b>
+      <p>
+        You finished the starter missions{place ? ` and you're Founding Scout #${place} of ${info.limit}` : ""}. Here's your {info.name}.
+      </p>
+      <span className="prize-code">{code}</span>
+      <p>Show this code at The Exchange to get {PRIZE_TERMS}.</p>
+      <small>
+        The Exchange
+        <br />
+        {PRIZE_ADDRESS}
+        <br />
+        <a href={PRIZE_URL} target="_blank" rel="noreferrer">
+          theexchangecc.com
+        </a>
+      </small>
+      {email && <small>We're emailing this to {email} too.</small>}
+    </div>
+  );
+}
+
 /** The prize claim: shown once all starter missions are done. */
 function PrizeClaim({ compact = false }: { compact?: boolean }) {
   const [info, setInfo] = useState<PrizeInfo | null>(null);
@@ -1681,32 +1705,15 @@ function PrizeClaim({ compact = false }: { compact?: boolean }) {
     loadPrize(true).then(setInfo);
   }, []);
   if (!info || !info.open) return null;
-  if (won)
-    return (
-      <div className="prize-card won">
-        <span className="prize-emoji">🎉</span>
-        <b>You're #{won.place} of {info.limit}!</b>
-        <small>Here's your {info.name}. We're emailing it to {email} too.</small>
-        <span className="prize-code">{won.code}</span>
-        <small>Good for {PRIZE_TERMS}.</small>
-      </div>
-    );
+  if (won) return <PrizeWon info={info} code={won.code} place={won.place} name={name.trim()} email={email} />;
   if (info.claimed)
-    return compact ? null : (
+    return compact ? null : info.code ? (
+      <PrizeWon info={info} code={info.code} />
+    ) : (
       <div className="prize-card won">
         <span className="prize-emoji">🎁</span>
-        {info.code ? (
-          <>
-            <b>Your {info.name}</b>
-            <span className="prize-code">{info.code}</span>
-            <small>Good for {PRIZE_TERMS}.</small>
-          </>
-        ) : (
-          <>
-            <b>Prize claimed</b>
-            <small>We have your claim and will email you about your prize.</small>
-          </>
-        )}
+        <b>Prize claimed</b>
+        <small>We have your claim and will email you about your prize.</small>
       </div>
     );
   if (info.left <= 0)
