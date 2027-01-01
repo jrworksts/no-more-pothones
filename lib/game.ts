@@ -79,12 +79,13 @@ export function setStarterDevice(phone: boolean) {
 }
 export const FOUNDING_SCOUT = "founding-scout";
 export const BUG_HUNTER = "bug-hunter";
-/** Pays out bug bounties this device hasn't celebrated yet. Each is remembered as a badge, so it pays once. */
+export const GAME_CHANGER = "game-changer";
+/** Pays out bug bounties and idea bonuses this device hasn't celebrated yet. Each is remembered as a badge, so it pays once. */
 export const newBounties = (p: Player, ids: number[]) => ids.filter((id) => !p.badges.includes(`bounty-${id}`));
-export function collectBounties(p: Player, ids: number[]): Player {
+export function collectBounties(p: Player, ids: number[], badge = BUG_HUNTER): Player {
   const fresh = newBounties(p, ids);
   if (!fresh.length) return p;
-  const badges = [...new Set([...p.badges, BUG_HUNTER, ...fresh.map((id) => `bounty-${id}`)])];
+  const badges = [...new Set([...p.badges, badge, ...fresh.map((id) => `bounty-${id}`)])];
   return { ...p, xp: p.xp + XP.bounty * fresh.length, badges };
 }
 export const nextStarter = (p: Player) => STARTER.find((m) => !p.starter.includes(m.key) && !(p.skipped || []).includes(m.key)) ?? null;

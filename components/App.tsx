@@ -54,6 +54,7 @@ import {
   STARTER,
   StarterKey,
   BUG_HUNTER,
+  GAME_CHANGER,
   FOUNDING_SCOUT,
   collectBounties,
   newBounties,
@@ -113,7 +114,21 @@ type Payoff = {
   starter?: { done: number; next: StarterKey | null; badge: boolean };
   /** A bug they reported got fixed: show the Bug Hunter badge. */
   bug?: boolean;
+  /** An idea of theirs got built: show the Game Changer badge. */
+  idea?: boolean;
 };
+
+function IdeaBadge() {
+  return (
+    <div className="scout-badge idea">
+      <span aria-hidden>💡</span>
+      <span>
+        <b>Game Changer</b>
+        <small>Had an idea so good we built it into the game.</small>
+      </span>
+    </div>
+  );
+}
 
 function BugBadge() {
   return (
@@ -1040,34 +1055,51 @@ export default function App() {
   const walkthrough = explainer || !!scanAsk;
   const [reveal, setReveal] = useState(false);
 
-  // Bug bounties: ask when the game opens or comes back to the front, and celebrate once nothing else is on screen.
-  const [bounties, setBounties] = useState<number[]>([]);
+  // Bug bounties and idea bonuses: ask when the game opens or comes back to the front, and celebrate once nothing else is on screen.
+  const [bounties, setBounties] = useState<{ ids: number[]; ideas: number[] }>({ ids: [], ideas: [] });
   useEffect(() => {
     const check = () => {
       if (document.visibilityState === "visible")
-        api<{ ids: number[] }>("/api/bounty")
-          .then((r) => setBounties(r.ids))
+        api<{ ids: number[]; ideas: number[] }>("/api/bounty")
+          .then(setBounties)
           .catch(() => {});
     };
     check();
     document.addEventListener("visibilitychange", check);
     return () => document.removeEventListener("visibilitychange", check);
   }, []);
-  const wonBounties = loaded ? newBounties(player, bounties) : [];
+  const won = loaded ? newBounties(player, bounties.ids) : [];
+  // One kind at a time: bugs first, then ideas once that screen is closed.
+  const wonBugs = won.filter((id) => !bounties.ideas.includes(id));
+  const forIdea = won.length > 0 && !wonBugs.length;
+  const wonBounties = forIdea ? won : wonBugs;
   const busyScreen = intro || walkthrough || reveal || reporting || !!draft || !!payoff || !!feedback || !!streakWin || guide || searchOpen;
   useEffect(() => {
     if (!wonBounties.length || busyScreen) return;
     const t = setTimeout(() => {
       const n = wonBounties.length;
-      updatePlayer((p) => collectBounties(p, wonBounties));
+      updatePlayer((p) => collectBounties(p, wonBounties, forIdea ? GAME_CHANGER : BUG_HUNTER));
       setPayoff({
         xp: XP.bounty * n,
-        title: "Bug squashed!",
-        lines: [{ icon: "check", color: "#76F2B2", text: n > 1 ? `You told us about ${n} bugs, and we fixed them. Thank you!` : "You told us about a bug, and we fixed it. Thank you!" }],
-        bug: true,
+        title: forIdea ? "Your idea is live!" : "Bug squashed!",
+        lines: [
+          {
+            icon: "check",
+            color: "#76F2B2",
+            text: forIdea
+              ? n > 1
+                ? `You sent us ${n} ideas, and we built them. Thank you!`
+                : "You sent us an idea, and we built it. Thank you!"
+              : n > 1
+                ? `You told us about ${n} bugs, and we fixed them. Thank you!`
+                : "You told us about a bug, and we fixed it. Thank you!",
+          },
+        ],
+        bug: !forIdea,
+        idea: forIdea,
       });
       sfx("fanfare");
-      burst("#76F2B2");
+      burst(forIdea ? "#FFC940" : "#76F2B2");
       buzz(40);
     }, 900);
     return () => clearTimeout(t);
@@ -1484,6 +1516,7 @@ export default function App() {
             <span className="kicker green">{payoff.title}</span>
             {payoff.xp > 0 && <strong className="payoff-xp">+{payoff.xp} XP</strong>}
             {payoff.bug && <BugBadge />}
+            {payoff.idea && <IdeaBadge />}
             {payoff.starter?.badge && (
               <div className="scout-badge">
                 <Icon name="shield" size={34} />
@@ -2523,6 +2556,7 @@ function Mine({
       )}
       {player.badges.includes(FOUNDING_SCOUT) && <PrizeClaim />}
       {player.badges.includes(BUG_HUNTER) && <BugBadge />}
+      {player.badges.includes(GAME_CHANGER) && <IdeaBadge />}
       <div className="tiles">
         <Tile label="Following" value={following} />
         <Tile label="Your checks" value={player.checked.length} accent="#CE8AFF" />

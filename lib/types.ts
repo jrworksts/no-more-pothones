@@ -199,6 +199,9 @@ export const FEEDBACK_MAX = 1000;
 export const REPLY_BANNERS = [
   { id: "thanks", label: "Thanks, scout!" },
   { id: "fixed", label: "Bug squashed!" },
+  { id: "idea", label: "Your idea is live!" },
 ] as const;
 export type ReplyBanner = (typeof REPLY_BANNERS)[number]["id"];
+/** What a reward was for: a bug we fixed, or an idea we built. */
+export type BountyKind = "bug" | "idea";
 export const REPLY_MAX = 4000;

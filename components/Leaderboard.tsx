@@ -21,6 +21,7 @@ function deeds(r: LeaderRow) {
     r.photos && plural(r.photos, "photo"),
     r.votes && plural(r.votes, "vote"),
     r.bugs && plural(r.bugs, "bug"),
+    r.ideas && plural(r.ideas, "idea"),
   ].filter(Boolean);
   return parts.join(" · ");
 }
@@ -166,6 +167,7 @@ export default function Leaderboard({ onPlay, say }: { onPlay: () => void; say: 
               <li>Check on a pothole <b>+{XP.verify}</b></li>
               <li>Vote <b>+{XP.vote}</b></li>
               <li>Tell us about a bug in the game that we then fix <b>+{XP.bounty}</b></li>
+              <li>Send us an idea that we then build <b>+{XP.bounty}</b></li>
             </ul>
             <p>
               Report one pothole and you&apos;re a Pothole Warrior. Up to {DAILY_CAP.report} finds, {DAILY_CAP.photo} photos, {DAILY_CAP.check} checks and {DAILY_CAP.vote} votes count each day. Fake
