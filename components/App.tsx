@@ -89,8 +89,12 @@ const HAS_GOOGLE_3D = Boolean(process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY);
 const INTRO_VIDEO = "/art/intro.mp4";
 /** Second where the clip's frame lines up with the key art; the clip holds there. */
 const CLIP_STOP = 4.9;
+/** Meters: past this, the phone is guessing and may land on the next street over. */
+const ROUGH_FIX = 40;
 
-type Draft = { lat: number; lng: number; street: string };
+/** `here`: pinned from the phone's location. `looked`: the street lookup finished. */
+type Draft = { lat: number; lng: number; street: string; here?: boolean; looked?: boolean };
+type Fix = { lat: number; lng: number; accuracy: number };
 type Tab = "map" | "missions" | "leaders" | "crews" | "impact" | "mine" | "near";
 type Spot = { label: string; lat: number; lng: number };
 type Payoff = {
@@ -844,9 +848,13 @@ export default function App() {
 
   /** Phones: camera first, then pin it where you're standing. Desktop: tap the map. */
   const camRef = useRef<HTMLInputElement>(null);
-  const fixRef = useRef<Promise<{ lat: number; lng: number } | null> | null>(null);
+  const fixRef = useRef<Promise<Fix | null> | null>(null);
+  /** Goes up whenever the pin is set or dropped, so a slow location or street lookup can't overwrite a newer pin. */
+  const pinSeq = useRef(0);
   const [shot, setShot] = useState<File[] | null>(null);
   const [nudging, setNudging] = useState(false);
+  const [pinAsk, setPinAsk] = useState(false); // asking "are you standing at the pothole?"
+  const [finding, setFinding] = useState(false); // searching for the pothole's street
   const camOpen = useRef(false);
   useEffect(() => {
     const el = camRef.current;
@@ -866,10 +874,10 @@ export default function App() {
     };
   });
   const getFix = () =>
-    new Promise<{ lat: number; lng: number } | null>((res) => {
+    new Promise<Fix | null>((res) => {
       if (!navigator.geolocation) return res(null);
       navigator.geolocation.getCurrentPosition(
-        (pos) => res({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+        (pos) => res({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy }),
         () => res(null),
         { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 },
       );
@@ -878,9 +886,7 @@ export default function App() {
     leaveIntro();
     setSelectedId(null);
     setTab("map");
-    setDraft(null);
-    setShot(null);
-    setNudging(false);
+    cancelReport();
     const phone = typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
     if (phone && camRef.current) {
       fixRef.current = null;
@@ -898,34 +904,60 @@ export default function App() {
     }
     setReporting(true);
   };
-  /** No photo (camera closed): still pin it where they are, and nudge them to add proof later. */
-  const noShot = () => onShot([]);
-  const onShot = async (files: File[]) => {
+  /** No photo (camera closed): they may be reporting from home, so ask before using their location. */
+  const noShot = () => {
     camOpen.current = false;
-    track(files.length ? "camera_report" : "camera_skip");
+    track("camera_skip");
+    setShot([]);
+    setReporting(true);
+    setPinAsk(true);
+  };
+  const onShot = (files: File[]) => {
+    camOpen.current = false;
+    track("camera_report");
     setShot(files.slice(0, 4));
     setReporting(true);
-    say(files.length ? "Got it. Pinning it to where you're standing…" : "No photo? No problem. Pinning it to where you're standing…");
+    say("Got it. Pinning it to where you're standing…");
+    void pinHere();
+  };
+  /** Pin the report at the phone's location, unless they pick another spot while it loads. */
+  const pinHere = async () => {
+    setPinAsk(false);
+    const seq = ++pinSeq.current;
     const fix = await (fixRef.current ?? getFix());
+    if (seq !== pinSeq.current) return;
     fixRef.current = null;
-    if (!fix) {
-      say("Couldn't get your location. Tap the spot on the map.");
-      return;
-    }
-    place(fix.lat, fix.lng);
+    if (!fix) return say("Couldn't get your location. Find the street or tap the map.");
+    place(fix.lat, fix.lng, { here: true });
     fly(fix.lat, fix.lng);
-    say("Pinned where you're standing. Nudge it if it's off.");
+    say(
+      fix.accuracy > ROUGH_FIX
+        ? "Your phone is only guessing where you are. Check the street before you send it."
+        : "Pinned where you're standing. Check that the street is right.",
+    );
   };
   const cancelReport = () => {
+    pinSeq.current++;
     setReporting(false);
     setDraft(null);
     setShot(null);
     setNudging(false);
+    setPinAsk(false);
+    setFinding(false);
   };
-  const place = async (lat: number, lng: number) => {
-    setDraft({ lat, lng, street: "" });
-    const street = await streetAt(lat, lng);
-    setDraft((d) => (d && d.lat === lat && d.lng === lng ? { ...d, street } : d));
+  const place = async (lat: number, lng: number, from: { here?: boolean; name?: string } = {}) => {
+    const seq = ++pinSeq.current;
+    setPinAsk(false);
+    setFinding(false);
+    setDraft({ lat, lng, street: "", here: from.here });
+    const street = (await streetAt(lat, lng)) || from.name || "";
+    if (seq === pinSeq.current) setDraft({ lat, lng, street, here: from.here, looked: true });
+  };
+  /** Picked from the street search: go there, then let them tap the exact spot. */
+  const placeAt = (pl: Place) => {
+    setNudging(true);
+    place(pl.lat, pl.lng, { name: pl.label.split(",")[0].trim() });
+    fly(pl.lat, pl.lng);
   };
 
   const showInstall =
@@ -990,7 +1022,7 @@ export default function App() {
           flyTo={flyTo}
           intro={intro}
           onSelect={(id) => !reporting && setSelectedId(id)}
-          onPlace={place}
+          onPlace={(lat, lng) => place(lat, lng)}
         />
       </MapGuard>
       <div className="grade" aria-hidden />
@@ -1198,31 +1230,54 @@ export default function App() {
         onChange={(e) => e.target.files?.length && onShot([...e.target.files])}
       />
 
-      {reporting && draft && nudging && (
+      {reporting && pinAsk && (
+        <div className="hint ask glass">
+          <strong>Are you standing at the pothole?</strong>
+          <button className="cta small" onClick={pinHere}>
+            Yes, pin it here
+          </button>
+          <button
+            className="cta-ghost small"
+            onClick={() => {
+              setPinAsk(false);
+              setFinding(true);
+            }}
+          >
+            No, find the street
+          </button>
+          <button className="link" onClick={cancelReport}>
+            Cancel
+          </button>
+        </div>
+      )}
+
+      {reporting && finding && (
+        <div className="hint ask glass">
+          <strong>What street is the pothole on?</strong>
+          <AddressSearch autoFocus className="find-street pin-search" placeholder="Type a street or address" onPick={placeAt} />
+          <span className="muted small">Or tap the spot on the map.</span>
+          <button className="link" onClick={() => (draft ? setFinding(false) : cancelReport())}>
+            {draft ? "Back" : "Cancel"}
+          </button>
+        </div>
+      )}
+
+      {reporting && draft && nudging && !finding && (
         <div className="hint glass">
-          <Icon name="pin" /> Tap the exact spot of the pothole
+          <Icon name="pin" /> {draft.street ? `${draft.street}: tap` : "Tap"} the exact spot of the pothole
           <button className="cta small" onClick={() => setNudging(false)}>
             Done
           </button>
         </div>
       )}
 
-      {reporting && !draft && (
+      {reporting && !draft && !pinAsk && !finding && (
         <div className="hint glass">
           <Icon name="pin" /> Tap the exact spot of the pothole
-          <button
-            className="link"
-            onClick={() =>
-              navigator.geolocation?.getCurrentPosition(
-                (pos) => {
-                  place(pos.coords.latitude, pos.coords.longitude);
-                  fly(pos.coords.latitude, pos.coords.longitude);
-                },
-                () => say("Couldn't get your location. Tap the map instead."),
-                { enableHighAccuracy: true, timeout: 10000 },
-              )
-            }
-          >
+          <button className="link" onClick={() => setFinding(true)}>
+            or find the street
+          </button>
+          <button className="link" onClick={pinHere}>
             or use my location
           </button>
           <button className="link" onClick={cancelReport}>
@@ -1235,8 +1290,9 @@ export default function App() {
         <ReportForm
           draft={draft}
           initialFiles={shot}
-          hidden={nudging}
+          hidden={nudging || finding}
           onNudge={() => setNudging(true)}
+          onWrongStreet={() => setFinding(true)}
           onCancel={cancelReport}
           onOpenExisting={open}
           onDone={async (id, withPhoto) => {
@@ -2691,6 +2747,7 @@ function ReportForm({
   initialFiles,
   hidden,
   onNudge,
+  onWrongStreet,
   onCancel,
   onDone,
   onOpenExisting,
@@ -2699,6 +2756,7 @@ function ReportForm({
   initialFiles: File[] | null;
   hidden: boolean;
   onNudge: () => void;
+  onWrongStreet: () => void;
   onCancel: () => void;
   onDone: (id: number, withPhoto: boolean) => void;
   onOpenExisting: (p: PotholeSummary) => void;
@@ -2716,6 +2774,12 @@ function ReportForm({
 
   useEffect(() => setStreet(draft.street), [draft.street]);
   useEffect(() => setDuplicate(null), [draft.lat, draft.lng]);
+
+  const addFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = [...(e.target.files || [])];
+    e.target.value = ""; // so the same photo can be picked again after removing it
+    setFiles((old) => [...old, ...picked].slice(0, 4));
+  };
 
   const submit = async (force = false) => {
     setBusy(true);
@@ -2756,31 +2820,43 @@ function ReportForm({
         </button>
       </div>
       <p className="muted small pin-line">
-        {initialFiles ? "Pinned where you're standing." : "Pin dropped. Tap the map again to move it."}{" "}
+        {draft.here ? "Pinned where you're standing." : "Pin dropped. Tap the map again to move it."}{" "}
+        <button className="text-btn" onClick={onWrongStreet}>
+          Wrong street?
+        </button>{" "}
         <button className="text-btn" onClick={onNudge}>
           Nudge the pin
         </button>
       </p>
 
-      <label className="photo-drop">
-        <Icon name="camera" size={26} />
-        <span>
-          {files.length ? `${files.length} photo${files.length > 1 ? "s" : ""} ready` : initialFiles ? "No photo yet. Add one now or later" : "Add a photo"}
-        </span>
-        <input
-          type="file"
-          accept="image/*"
-          capture="environment"
-          multiple
-          onChange={(e) => setFiles([...(e.target.files || [])].slice(0, 4))}
-        />
-      </label>
+      <div className="photo-pick">
+        <label className="photo-drop from-camera">
+          <Icon name="camera" size={22} />
+          <span>Take a photo</span>
+          <input type="file" accept="image/*" capture="environment" onChange={addFiles} />
+        </label>
+        <label className="photo-drop">
+          <Icon name="plus" size={22} />
+          <span>Choose photos</span>
+          <input type="file" accept="image/*" multiple onChange={addFiles} />
+        </label>
+      </div>
+      {!files.length && <p className="muted small">No photo yet. You can also add one later.</p>}
       {files.length > 0 && (
         <div className="thumbs">
           {files.map((f, i) => (
-            <img key={i} src={URL.createObjectURL(f)} alt="" />
+            <button key={i} aria-label={`Remove photo ${i + 1}`} onClick={() => setFiles(files.filter((x) => x !== f))}>
+              <img src={URL.createObjectURL(f)} alt="" />
+              <span aria-hidden>✕</span>
+            </button>
           ))}
         </div>
+      )}
+      {draft.looked && !draft.street && (
+        <label>
+          <span className="field">We couldn&apos;t look up this street. What is it?</span>
+          <input value={street} onChange={(e) => setStreet(e.target.value)} placeholder="Street name" maxLength={120} />
+        </label>
       )}
       <label>
         <span className="field">
@@ -2793,14 +2869,10 @@ function ReportForm({
         </span>
       </label>
       <button className="text-btn left" onClick={() => setMore(!more)}>
-        {more ? "Fewer details" : "Add street, nickname, details or a 311 ticket"}
+        {more ? "Fewer details" : "Add nickname, details or a 311 ticket"}
       </button>
       {more && (
         <>
-          <label>
-            <span className="field">Street</span>
-            <input value={street} onChange={(e) => setStreet(e.target.value)} placeholder="Looking up the street…" maxLength={120} />
-          </label>
           <label>
             <span className="field">Nickname</span>
             <input value={nickname} onChange={(e) => setNickname(e.target.value)} placeholder="e.g. The Monster on Horne Road" maxLength={60} />
@@ -2920,6 +2992,7 @@ function MissionSheet({
   const fixingRef = useRef(false);
   const [more, setMore] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const galleryRef = useRef<HTMLInputElement>(null);
 
   if (!detail) {
     return (
@@ -2990,10 +3063,10 @@ function MissionSheet({
     fixingRef.current = true;
     pickPhoto("after");
   };
-  const pickPhoto = (kind: PhotoKind) => {
+  const pickPhoto = (kind: PhotoKind, gallery = false) => {
     if (kind !== "after") fixingRef.current = false;
     setUploadKind(kind);
-    fileRef.current?.click();
+    (gallery ? galleryRef : fileRef).current?.click();
   };
   const upload = (file: File) =>
     act(async () => {
@@ -3203,6 +3276,11 @@ function MissionSheet({
                 <Icon name="camera" size={15} /> Add photo
               </button>
             )}
+            {!repaired && (
+              <button className="chip-btn from-gallery" disabled={busy} onClick={() => pickPhoto("before", true)}>
+                <Icon name="plus" size={15} /> From gallery
+              </button>
+            )}
             {(repaired || d.mine.fixed) && (
               <button className="chip-btn" disabled={busy} onClick={() => pickPhoto("after")}>
                 <Icon name="camera" size={15} /> After photo
@@ -3232,6 +3310,17 @@ function MissionSheet({
         type="file"
         accept="image/*"
         capture="environment"
+        hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) upload(f);
+          e.target.value = "";
+        }}
+      />
+      <input
+        ref={galleryRef}
+        type="file"
+        accept="image/*"
         hidden
         onChange={(e) => {
           const f = e.target.files?.[0];
