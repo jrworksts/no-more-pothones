@@ -70,9 +70,9 @@ node scripts/import-csv.mjs potholes.csv https://YOUR-SITE
 | GET | `/api/bounty` | Bug bounties this device's player has earned |
 | PATCH | `/api/potholes/:id` | Admin: `status`, `ticketStatus` (`not_filed\|filed\|closed`), `ticketNumber`, `funded`, `proSeverity` |
 
-## Fixing a bug a player reported
+## Fixing a bug a player reported, or building their idea
 
-Add a line to `SHIPPED_FIXES` in `lib/shippedFixes.ts` in the same pull request as the fix: the note's number, a few words from the note, and what was fixed in plain words. About three minutes after the deploy goes live, the player gets the bug bounty and the "Bug squashed!" email. The pull request should show that wording, because nobody presses anything after the merge.
+Add a line to `SHIPPED_FIXES` in `lib/shippedFixes.ts` in the same pull request as the fix: the note's number, a few words from the note, and what was fixed in plain words. About three minutes after the deploy goes live, the player gets the bug bounty and the "Bug squashed!" email. For an idea, add `idea: true`: the player gets the "Your idea is live!" email, the same +100 XP and the Game Changer badge. The note's number can be left out if the quote is at least 40 characters and matches only one note. The pull request should show that wording, because nobody presses anything after the merge.
 
 ## Stack
 

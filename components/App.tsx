@@ -16,6 +16,7 @@ import {
   isFixCheck,
   needsVerification,
   distanceMeters,
+  inCity,
 } from "@/lib/types";
 import { PRIZE_ADDRESS, PRIZE_TERMS, PRIZE_URL } from "@/lib/prizeTerms";
 import { api, daysSince, Place, rememberSource, shrinkPhoto, startGoogleAnalytics, streetAt, track } from "@/lib/client";
@@ -53,6 +54,7 @@ import {
   STARTER,
   StarterKey,
   BUG_HUNTER,
+  GAME_CHANGER,
   FOUNDING_SCOUT,
   collectBounties,
   newBounties,
@@ -112,7 +114,21 @@ type Payoff = {
   starter?: { done: number; next: StarterKey | null; badge: boolean };
   /** A bug they reported got fixed: show the Bug Hunter badge. */
   bug?: boolean;
+  /** An idea of theirs got built: show the Game Changer badge. */
+  idea?: boolean;
 };
+
+function IdeaBadge() {
+  return (
+    <div className="scout-badge idea">
+      <span aria-hidden>💡</span>
+      <span>
+        <b>Game Changer</b>
+        <small>Had an idea so good we built it into the game.</small>
+      </span>
+    </div>
+  );
+}
 
 function BugBadge() {
   return (
@@ -152,7 +168,7 @@ export default function App() {
   const [mode, setMode] = useState<MapMode>(HAS_GOOGLE_3D ? "photoreal" : "map");
   const [reporting, setReporting] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [flyTo, setFlyTo] = useState<{ lat: number; lng: number; key: number } | null>(null);
+  const [flyTo, setFlyTo] = useState<{ lat: number; lng: number; key: number; north?: boolean } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("map");
   const [intro, setIntro] = useState(true);
@@ -169,7 +185,7 @@ export default function App() {
   const [explainer, setExplainer] = useState(false);
   const [scanAsk, setScanAsk] = useState<{ find: boolean } | null>(null);
 
-  const fly = (lat: number, lng: number) => setFlyTo({ lat, lng, key: Date.now() });
+  const fly = (lat: number, lng: number, north = false) => setFlyTo({ lat, lng, north, key: Date.now() });
   const [muted, setMute] = useState(false);
   useEffect(() => {
     setMute(isMuted());
@@ -631,8 +647,7 @@ export default function App() {
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         const { latitude: lat, longitude: lng } = pos.coords;
-        const inCity = lng > -97.75 && lng < -97.1 && lat > 27.45 && lat < 27.95;
-        if (!inCity) {
+        if (!inCity(lat, lng)) {
           say("You look outside Corpus Christi, so we kept the citywide view.");
           return then?.(null);
         }
@@ -646,6 +661,34 @@ export default function App() {
       () => then?.(null),
       { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 },
     );
+  };
+
+  /** The locate button: center the map on the player, facing north, with a blue dot that fades out before it goes stale. */
+  const [me, setMe] = useState<Fix | null>(null);
+  const [locating, setLocating] = useState(false);
+  useEffect(() => {
+    if (!me) return;
+    const t = setTimeout(() => setMe(null), 120000);
+    return () => clearTimeout(t);
+  }, [me]);
+  const goToMe = async () => {
+    if (locating) return;
+    setLocating(true);
+    const fix = await getFix(5000);
+    setLocating(false);
+    if (!fix) {
+      const state = await navigator.permissions?.query({ name: "geolocation" as PermissionName }).then((p) => p.state, () => null);
+      return say(
+        state === "denied"
+          ? "Location is turned off for this site. Allow it in your browser's site settings, then tap again."
+          : "Couldn't get your location. Try again, or search for your street.",
+      );
+    }
+    if (!inCity(fix.lat, fix.lng)) return say("You look outside Corpus Christi, so we kept the map where it was.");
+    track("locate");
+    setMe(fix);
+    setSpot({ label: "Near you", lat: fix.lat, lng: fix.lng });
+    fly(fix.lat, fix.lng, true);
   };
 
   /** Locate, then report what the "scan" found nearby. */
@@ -890,13 +933,13 @@ export default function App() {
       window.removeEventListener("focus", back);
     };
   });
-  const getFix = () =>
+  const getFix = (maximumAge = 30000) =>
     new Promise<Fix | null>((res) => {
       if (!navigator.geolocation) return res(null);
       navigator.geolocation.getCurrentPosition(
         (pos) => res({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy }),
         () => res(null),
-        { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 },
+        { enableHighAccuracy: true, timeout: 15000, maximumAge },
       );
     });
   const startReport = () => {
@@ -1012,34 +1055,51 @@ export default function App() {
   const walkthrough = explainer || !!scanAsk;
   const [reveal, setReveal] = useState(false);
 
-  // Bug bounties: ask when the game opens or comes back to the front, and celebrate once nothing else is on screen.
-  const [bounties, setBounties] = useState<number[]>([]);
+  // Bug bounties and idea bonuses: ask when the game opens or comes back to the front, and celebrate once nothing else is on screen.
+  const [bounties, setBounties] = useState<{ ids: number[]; ideas: number[] }>({ ids: [], ideas: [] });
   useEffect(() => {
     const check = () => {
       if (document.visibilityState === "visible")
-        api<{ ids: number[] }>("/api/bounty")
-          .then((r) => setBounties(r.ids))
+        api<{ ids: number[]; ideas: number[] }>("/api/bounty")
+          .then(setBounties)
           .catch(() => {});
     };
     check();
     document.addEventListener("visibilitychange", check);
     return () => document.removeEventListener("visibilitychange", check);
   }, []);
-  const wonBounties = loaded ? newBounties(player, bounties) : [];
+  const won = loaded ? newBounties(player, bounties.ids) : [];
+  // One kind at a time: bugs first, then ideas once that screen is closed.
+  const wonBugs = won.filter((id) => !bounties.ideas.includes(id));
+  const forIdea = won.length > 0 && !wonBugs.length;
+  const wonBounties = forIdea ? won : wonBugs;
   const busyScreen = intro || walkthrough || reveal || reporting || !!draft || !!payoff || !!feedback || !!streakWin || guide || searchOpen;
   useEffect(() => {
     if (!wonBounties.length || busyScreen) return;
     const t = setTimeout(() => {
       const n = wonBounties.length;
-      updatePlayer((p) => collectBounties(p, wonBounties));
+      updatePlayer((p) => collectBounties(p, wonBounties, forIdea ? GAME_CHANGER : BUG_HUNTER));
       setPayoff({
         xp: XP.bounty * n,
-        title: "Bug squashed!",
-        lines: [{ icon: "check", color: "#76F2B2", text: n > 1 ? `You told us about ${n} bugs, and we fixed them. Thank you!` : "You told us about a bug, and we fixed it. Thank you!" }],
-        bug: true,
+        title: forIdea ? "Your idea is live!" : "Bug squashed!",
+        lines: [
+          {
+            icon: "check",
+            color: "#76F2B2",
+            text: forIdea
+              ? n > 1
+                ? `You sent us ${n} ideas, and we built them. Thank you!`
+                : "You sent us an idea, and we built it. Thank you!"
+              : n > 1
+                ? `You told us about ${n} bugs, and we fixed them. Thank you!`
+                : "You told us about a bug, and we fixed it. Thank you!",
+          },
+        ],
+        bug: !forIdea,
+        idea: forIdea,
       });
       sfx("fanfare");
-      burst("#76F2B2");
+      burst(forIdea ? "#FFC940" : "#76F2B2");
       buzz(40);
     }, 900);
     return () => clearTimeout(t);
@@ -1071,6 +1131,7 @@ export default function App() {
           placing={reporting}
           draftPin={draft}
           flyTo={flyTo}
+          me={me}
           intro={intro}
           onSelect={(id) => !reporting && setSelectedId(id)}
           onPlace={(lat, lng) => place(lat, lng)}
@@ -1182,6 +1243,11 @@ export default function App() {
       {!intro && !walkthrough && !reporting && !selectedId && tab === "map" && (
         <button className="glass feedback-tab" onClick={() => setFeedback("Map")}>
           <span aria-hidden>💬</span> Feedback
+        </button>
+      )}
+      {!intro && !walkthrough && !reporting && !selectedId && tab === "map" && (
+        <button className={`glass locate-fab ${locating ? "busy" : ""}`} aria-label="Show my location" title="Show my location" aria-busy={locating} onClick={goToMe}>
+          <Icon name="location" size={22} />
         </button>
       )}
       {guide && <InstallGuide pack={packProgress} onInstall={startInstall} onClose={closeGuide} />}
@@ -1450,6 +1516,7 @@ export default function App() {
             <span className="kicker green">{payoff.title}</span>
             {payoff.xp > 0 && <strong className="payoff-xp">+{payoff.xp} XP</strong>}
             {payoff.bug && <BugBadge />}
+            {payoff.idea && <IdeaBadge />}
             {payoff.starter?.badge && (
               <div className="scout-badge">
                 <Icon name="shield" size={34} />
@@ -2489,6 +2556,7 @@ function Mine({
       )}
       {player.badges.includes(FOUNDING_SCOUT) && <PrizeClaim />}
       {player.badges.includes(BUG_HUNTER) && <BugBadge />}
+      {player.badges.includes(GAME_CHANGER) && <IdeaBadge />}
       <div className="tiles">
         <Tile label="Following" value={following} />
         <Tile label="Your checks" value={player.checked.length} accent="#CE8AFF" />
@@ -2513,6 +2581,7 @@ function Mine({
         </div>
       )}
       <h3 className="strip-title">Potholes you follow</h3>
+      {followed.length > 0 && <p className="muted small">Your reports are here too. Open one to add more photos.</p>}
       {followed.length === 0 ? (
         <div className="empty">
           <p>
@@ -3121,12 +3190,22 @@ function MissionSheet({
     setUploadKind(kind);
     (gallery ? galleryRef : fileRef).current?.click();
   };
-  const upload = (file: File) =>
+  const upload = (files: File[]) =>
     act(async () => {
-      const fd = new FormData();
-      fd.set("photo", await shrinkPhoto(file));
-      fd.set("kind", uploadKind);
-      await api(`/api/potholes/${d.id}/photos`, { method: "POST", body: fd });
+      let sent = 0;
+      try {
+        for (const file of files.slice(0, 4)) {
+          const fd = new FormData();
+          fd.set("photo", await shrinkPhoto(file));
+          fd.set("kind", uploadKind);
+          await api(`/api/potholes/${d.id}/photos`, { method: "POST", body: fd });
+          sent++;
+        }
+      } catch (e) {
+        // Keep the ones that made it, and say so.
+        if (!sent) throw e;
+        say(`${sent} of ${Math.min(files.length, 4)} photos made it. Try the rest again.`);
+      }
       if (fixingRef.current && uploadKind === "after" && !d.mine.fixed) {
         fixingRef.current = false;
         return api<PotholeDetail>(`/api/potholes/${d.id}/reports`, {
@@ -3227,14 +3306,22 @@ function MissionSheet({
 
       {!fix && priorityBar}
 
-      {before.length > 0 ? (
-        <PhotoStrip title={after.length ? "Before" : undefined} photos={before} onOpen={setLightbox} label="Original report" />
-      ) : fix ? null : (
-        <button className="photo-empty" onClick={() => pickPhoto("before")} disabled={busy}>
-          <Icon name="camera" size={28} />
-          <span>{city ? "The city's record has no photo." : "No photo yet."} Be the first to add one.</span>
-          <b>+{XP.photo} XP</b>
-        </button>
+      {before.length > 0 && <PhotoStrip title={after.length ? "Before" : undefined} photos={before} onOpen={setLightbox} label="Original report" />}
+      {!repaired && !fix && (
+        <div className="add-photos">
+          <p>
+            {before.length ? "Got another angle, or has it grown?" : `${city ? "The city's record has no photo." : "No photo yet."} Be the first to add one.`}{" "}
+            <b>+{XP.photo} XP</b>
+          </p>
+          <div className="photo-pick">
+            <button className="photo-drop from-camera" disabled={busy} onClick={() => pickPhoto("before")}>
+              <Icon name="camera" size={20} /> Take a photo
+            </button>
+            <button className="photo-drop" disabled={busy} onClick={() => pickPhoto("before", true)}>
+              <Icon name="plus" size={20} /> {busy ? "One moment…" : "Choose photos"}
+            </button>
+          </div>
+        </div>
       )}
       {after.length > 0 && <PhotoStrip title="After" photos={after} onOpen={setLightbox} />}
 
@@ -3289,7 +3376,7 @@ function MissionSheet({
       )}
 
       <button className="text-btn left more-toggle" onClick={() => setMore(!more)}>
-        {more ? "Hide details" : "Details, votes and photos"}
+        {more ? "Hide details" : "Details and damage reports"}
       </button>
       {more && (
         <>
@@ -3324,12 +3411,12 @@ function MissionSheet({
           </dl>
           {d.description && <p className="desc">{d.description}</p>}
           <div className="row">
-            {!repaired && (
+            {fix && (
               <button className="chip-btn" disabled={busy} onClick={() => pickPhoto("before")}>
                 <Icon name="camera" size={15} /> Add photo
               </button>
             )}
-            {!repaired && (
+            {fix && (
               <button className="chip-btn from-gallery" disabled={busy} onClick={() => pickPhoto("before", true)}>
                 <Icon name="plus" size={15} /> From gallery
               </button>
@@ -3365,8 +3452,8 @@ function MissionSheet({
         capture="environment"
         hidden
         onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) upload(f);
+          const f = [...(e.target.files ?? [])];
+          if (f.length) upload(f);
           e.target.value = "";
         }}
       />
@@ -3374,10 +3461,11 @@ function MissionSheet({
         ref={galleryRef}
         type="file"
         accept="image/*"
+        multiple
         hidden
         onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) upload(f);
+          const f = [...(e.target.files ?? [])];
+          if (f.length) upload(f);
           e.target.value = "";
         }}
       />

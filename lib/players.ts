@@ -4,6 +4,7 @@ import { promises as fs } from "fs";
 import path from "path";
 import { Pool } from "pg";
 import { getStore } from "./store";
+import type { BountyKind } from "./types";
 import { Activity, LeaderRow, Leaderboard, Period, Score, TOP, autoName, nameKey, scorePlayers, weekOf } from "./leaderboard";
 
 /* ------------------------------------------------------------------
@@ -29,9 +30,11 @@ interface Prop {
   to: string;
   week: string;
 }
-/** A reward for one feedback note that turned out to be a real bug. */
+/** A reward for one feedback note: a real bug we fixed, or an idea we built. */
 interface Bounty {
   feedbackId: number;
+  /** Missing on rewards saved before ideas counted: those were all bugs. */
+  kind?: BountyKind;
   device: string;
   at: string;
 }
@@ -50,7 +53,7 @@ interface PlayersDb {
   addProp(p: Prop): Promise<void>;
   bounties(): Promise<Bounty[]>;
   /** Once per note: false when it was already paid. */
-  addBounty(feedbackId: number, device: string): Promise<boolean>;
+  addBounty(feedbackId: number, device: string, kind: BountyKind): Promise<boolean>;
 }
 
 const SCHEMA = `
@@ -79,7 +82,8 @@ create table if not exists player_bounties (
   feedback_id int primary key,
   device text not null,
   created_at timestamptz not null default now()
-);`;
+);
+alter table player_bounties add column if not exists kind text not null default 'bug';`;
 
 class PgPlayers implements PlayersDb {
   private pool: Pool;
@@ -147,10 +151,10 @@ class PgPlayers implements PlayersDb {
     await this.q("insert into player_props (from_device, to_player, week) values ($1,$2,$3) on conflict do nothing", [p.from, p.to, p.week]);
   }
   async bounties() {
-    return (await this.q("select * from player_bounties")).map((r) => ({ feedbackId: r.feedback_id as number, device: r.device as string, at: new Date(r.created_at as string).toISOString() }));
+    return (await this.q("select * from player_bounties")).map((r) => ({ feedbackId: r.feedback_id as number, kind: r.kind as BountyKind, device: r.device as string, at: new Date(r.created_at as string).toISOString() }));
   }
-  async addBounty(feedbackId: number, device: string) {
-    return (await this.q("insert into player_bounties (feedback_id, device) values ($1,$2) on conflict do nothing returning feedback_id", [feedbackId, device])).length > 0;
+  async addBounty(feedbackId: number, device: string, kind: BountyKind) {
+    return (await this.q("insert into player_bounties (feedback_id, device, kind) values ($1,$2,$3) on conflict do nothing returning feedback_id", [feedbackId, device, kind])).length > 0;
   }
 }
 
@@ -235,11 +239,11 @@ class JsonPlayers implements PlayersDb {
   async bounties() {
     return (await this.load()).bounties ?? [];
   }
-  addBounty(feedbackId: number, device: string) {
+  addBounty(feedbackId: number, device: string, kind: BountyKind) {
     return this.write((db) => {
       const list = (db.bounties ??= []);
       if (list.some((b) => b.feedbackId === feedbackId)) return false;
-      list.push({ feedbackId, device, at: new Date().toISOString() });
+      list.push({ feedbackId, kind, device, at: new Date().toISOString() });
       return true;
     });
   }
@@ -255,7 +259,7 @@ const strip = ({ last: _last, ...s }: Score) => s;
 
 export async function leaderboard(period: Period, device: string | null, limit = TOP): Promise<Leaderboard> {
   const [acts, links, profiles, props, bounties] = await Promise.all([getStore().activity(), db().links(), db().profiles(), db().props(), db().bounties()]);
-  const rows: Activity[] = [...acts, ...bounties.map((b) => ({ kind: "bounty" as const, device: b.device, potholeId: b.feedbackId, addedBy: "", at: b.at }))];
+  const rows: Activity[] = [...acts, ...bounties.map((b) => ({ kind: "bounty" as const, device: b.device, potholeId: b.feedbackId, idea: b.kind === "idea", addedBy: "", at: b.at }))];
   const owner = (d: string) => links.get(d) ?? d;
   const week = weekOf();
   const mine = device ? owner(device) : null;
@@ -283,7 +287,7 @@ export async function leaderboard(period: Period, device: string | null, limit =
   if (mine) {
     const i = ranked.findIndex((r) => r.me);
     const score = scores.get(mine);
-    const base = ranked[i] ?? row(mine, score ? strip(score) : { points: 0, reports: 0, checks: 0, photos: 0, fixes: 0, votes: 0, bugs: 0 }, null);
+    const base = ranked[i] ?? row(mine, score ? strip(score) : { points: 0, reports: 0, checks: 0, photos: 0, fixes: 0, votes: 0, bugs: 0, ideas: 0 }, null);
     // Not on the board yet: the next goal is the last player on it.
     const ahead = i > 0 ? ranked[i - 1] : i < 0 && !byDevice.get(mine)?.hidden ? ranked[ranked.length - 1] : undefined;
     me = { ...base, named: Boolean(byDevice.get(mine)?.name), warrior: warriors.has(mine), next: ahead ? { name: ahead.name, gap: ahead.points - base.points + 1 } : null };
@@ -305,19 +309,19 @@ export async function giveProps(device: string, to: string): Promise<string | nu
   return null;
 }
 
-/* ---------- Bug bounties ---------- */
+/* ---------- Bug bounties and idea bonuses ---------- */
 
 /** Pays the device a feedback note came from. True only the first time for each note. */
-export const payBounty = (feedbackId: number, device: string) => db().addBounty(feedbackId, device);
+export const payBounty = (feedbackId: number, device: string, kind: BountyKind = "bug") => db().addBounty(feedbackId, device, kind);
 
 /** Feedback notes that have been paid. */
 export const paidNotes = async () => new Set((await db().bounties()).map((b) => b.feedbackId));
 
 /** Notes this player was paid for, from any of their linked devices. */
-export async function bountiesOf(device: string): Promise<number[]> {
+export async function bountiesOf(device: string): Promise<{ id: number; kind: BountyKind }[]> {
   const [links, all] = await Promise.all([db().links(), db().bounties()]);
   const owner = (d: string) => links.get(d) ?? d;
-  return all.filter((b) => owner(b.device) === owner(device)).map((b) => b.feedbackId);
+  return all.filter((b) => owner(b.device) === owner(device)).map((b) => ({ id: b.feedbackId, kind: b.kind ?? "bug" }));
 }
 
 /** This player's private key, which joins their other devices to the same score. */

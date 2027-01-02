@@ -701,7 +701,7 @@ interface FeedbackRow {
   done: boolean;
   repliedAt: string | null;
   reply: string;
-  /** The bug bounty for this note has been paid. */
+  /** The reward for this note (bug bounty or idea bonus) has been paid. */
   bounty: boolean;
   createdAt: string;
 }
@@ -778,9 +778,9 @@ function ReplyForm({ f, token, onClose, onSent }: { f: FeedbackRow; token: strin
           ))}
         </select>
       </label>
-      {banner === "fixed" && (
+      {banner !== "thanks" && (
         <p className="small">
-          🐛 {f.bounty ? "They already have the bug bounty for this note." : `Sending this also gives them the bug bounty: +${XP.bounty} XP and the Bug Hunter badge.`}
+          🎁 {f.bounty ? "They were already rewarded for this note." : `Sending this also gives them +${XP.bounty} XP and the ${banner === "idea" ? "Game Changer" : "Bug Hunter"} badge.`}
         </p>
       )}
       <p className="muted small">Signed &quot;The No More Potholes team&quot;, with their note quoted below.</p>
@@ -849,7 +849,7 @@ function FeedbackInbox({ token }: { token: string }) {
                       </>
                     )}
                   </span>
-                  {f.bounty && <div className="small">🐛 Bug bounty paid: +{XP.bounty} XP</div>}
+                  {f.bounty && <div className="small">🎁 Player rewarded: +{XP.bounty} XP</div>}
                   {f.repliedAt && (
                     <details className="small">
                       <summary>✉️ Replied {new Date(f.repliedAt).toLocaleString()}</summary>
@@ -871,6 +871,22 @@ function FeedbackInbox({ token }: { token: string }) {
                 <td className="feedback-actions">
                   {!f.bounty && replying !== f.id && (
                     <>
+                      {f.kind === "idea" && (
+                        <>
+                          <button
+                            className="ghost"
+                            onClick={() =>
+                              confirm(
+                                f.email && !f.repliedAt
+                                  ? `Give this player +${XP.bounty} XP and email ${f.email} that their idea is live?`
+                                  : `Give this player +${XP.bounty} XP and the Game Changer badge? They'll see it in the game. No email goes out.`,
+                              ) && post({ id: f.id, idea: true })
+                            }
+                          >
+                            💡 Idea live
+                          </button>{" "}
+                        </>
+                      )}
                       <button
                         className="ghost"
                         onClick={() =>

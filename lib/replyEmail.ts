@@ -8,6 +8,7 @@ import { XP } from "./xp";
 
 const LOOK: Record<ReplyBanner, { title: string; color: string }> = {
   fixed: { title: "Bug squashed!", color: "#76F2B2" },
+  idea: { title: "Your idea is live!", color: "#FFC940" },
   thanks: { title: "Thanks, scout!", color: "#FF7800" },
 };
 const TEAM = "The No More Potholes team";
@@ -22,9 +23,23 @@ Thank you for telling us something wasn't working. ${fixed}
 If you spot anything else, tap Feedback on the map. Every note goes straight to our team.`,
   banner: "fixed" as ReplyBanner,
 });
-const BOUNTY = {
-  title: `Bug bounty: +${XP.bounty} XP`,
-  text: "You also earned the Bug Hunter badge. To collect, open the game on the same device and browser you wrote to us from.",
+/** Ready-made answer for an idea we built: the "Idea live" button in /admin, and ideas that go live (lib/shippedFixes.ts). */
+export const ideaReply = (built = "It's in the game right now, so go take a look.") => ({
+  subject: "Your idea is live in the game",
+  message: `Hi,
+
+Thanks for the idea! It was great, and we've now pushed it live.
+
+${built}
+
+Got another one? Tap Feedback on the map. Every note goes straight to our team.`,
+  banner: "idea" as ReplyBanner,
+});
+const COLLECT = "To collect, open the game on the same device and browser you wrote to us from.";
+/** Banners that promise a reward. Sending one always pays it (see the admin feedback route). */
+const BOUNTY: Partial<Record<ReplyBanner, { title: string; text: string }>> = {
+  fixed: { title: `Bug bounty: +${XP.bounty} XP`, text: `You also earned the Bug Hunter badge. ${COLLECT}` },
+  idea: { title: `Idea bonus: +${XP.bounty} XP`, text: `You also earned the Game Changer badge. ${COLLECT}` },
 };
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -37,10 +52,9 @@ export function replyEmail(f: Pick<Feedback, "message">, reply: { subject: strin
   const quote = f.message
     ? `<tr><td style="padding:0 24px 24px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td bgcolor="#101727" style="padding:14px 16px;border-left:4px solid #CE8AFF;border-radius:6px;font-size:14px;line-height:1.5;color:#C9C5B8;word-break:break-word"><b style="color:#CE8AFF">You wrote:</b><br>${esc(f.message).replace(/\n/g, "<br>")}</td></tr></table></td></tr>`
     : "";
-  // A "Bug squashed!" answer always pays the bounty (see the admin feedback route).
-  const paid = reply.banner === "fixed";
+  const paid = BOUNTY[reply.banner];
   const bounty = paid
-    ? `<tr><td style="padding:0 24px 24px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" bgcolor="#101727" style="padding:18px 16px;border:2px solid #76F2B2;border-radius:8px"><div style="font-size:24px;font-weight:bold;color:#76F2B2">${BOUNTY.title}</div><div style="padding-top:6px;font-size:15px;line-height:1.5;color:#FFF5DF">${BOUNTY.text}</div></td></tr></table></td></tr>`
+    ? `<tr><td style="padding:0 24px 24px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" bgcolor="#101727" style="padding:18px 16px;border:2px solid ${look.color};border-radius:8px"><div style="font-size:24px;font-weight:bold;color:${look.color}">${paid.title}</div><div style="padding-top:6px;font-size:15px;line-height:1.5;color:#FFF5DF">${paid.text}</div></td></tr></table></td></tr>`
     : "";
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><meta name="supported-color-schemes" content="dark"></head>
 <body style="margin:0;padding:0;background:#101727">
@@ -58,6 +72,6 @@ ${quote}
 </table>
 <div style="font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.5;color:#A9A79F;padding:16px">You're getting this because you sent us feedback.<br>Making Corpus Christi the first pothole-free city in America.</div>
 </td></tr></table></body></html>`;
-  const text = `${paragraphs.join("\n\n")}\n\n${TEAM}\n${site}${paid ? `\n\n${BOUNTY.title}\n${BOUNTY.text}` : ""}${f.message ? `\n\nYou wrote:\n${f.message.replace(/^/gm, "> ")}` : ""}`;
+  const text = `${paragraphs.join("\n\n")}\n\n${TEAM}\n${site}${paid ? `\n\n${paid.title}\n${paid.text}` : ""}${f.message ? `\n\nYou wrote:\n${f.message.replace(/^/gm, "> ")}` : ""}`;
   return { subject: reply.subject, html, text };
 }

@@ -13,12 +13,14 @@ export const TOP = 10;
 
 /** One thing a device did on a pothole. */
 export interface Activity {
-  /** "bounty" is a bug they reported that the team fixed; its potholeId is the feedback note's id. */
+  /** "bounty" is a bug they reported that the team fixed, or an idea it built; its potholeId is the feedback note's id. */
   kind: "report" | "check" | "fixed" | "photo" | "vote" | "bounty";
   device: string;
   potholeId: number;
   /** Device that added the pothole. */
   addedBy: string;
+  /** Bounties only: for an idea, not a bug. */
+  idea?: boolean;
   /** Photos only: an "after" photo proves a fix. */
   after?: boolean;
   at: string;
@@ -33,6 +35,8 @@ export interface Score {
   votes: number;
   /** Bugs they found that got fixed. */
   bugs: number;
+  /** Ideas of theirs that got built. */
+  ideas: number;
   /** When they last scored; the earlier player wins a tie. */
   last: number;
 }
@@ -82,7 +86,7 @@ export function weekOf(now = Date.now()) {
   return { key, start: midnight(key), end: midnight(noon.toISOString().slice(0, 10)) };
 }
 
-const empty = (): Score => ({ points: 0, reports: 0, checks: 0, photos: 0, fixes: 0, votes: 0, bugs: 0, last: 0 });
+const empty = (): Score => ({ points: 0, reports: 0, checks: 0, photos: 0, fixes: 0, votes: 0, bugs: 0, ideas: 0, last: 0 });
 
 /** Scores per player. `ownerOf` joins a player's linked devices; `since` keeps only later activity. */
 export function scorePlayers(rows: Activity[], ownerOf: (device: string) => string, since = 0): Map<string, Score> {
@@ -129,7 +133,8 @@ export function scorePlayers(rows: Activity[], ownerOf: (device: string) => stri
       s.fixes++;
       s.points += fixProof.has(spot) ? XP.fixPhoto : XP.fixQuick;
     } else if (r.kind === "bounty") {
-      s.bugs++;
+      if (r.idea) s.ideas++;
+      else s.bugs++;
       s.points += XP.bounty;
     } else {
       s.votes++;
